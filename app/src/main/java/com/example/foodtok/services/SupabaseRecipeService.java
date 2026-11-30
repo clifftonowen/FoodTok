@@ -17,6 +17,7 @@ import com.example.foodtok.models.dto.RecipeDto;
 import com.example.foodtok.models.dto.UploadRecipeRequest;
 import com.example.foodtok.util.ApiClient;
 import com.example.foodtok.util.Constants;
+import com.example.foodtok.util.PhotoCompressor;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -26,6 +27,8 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 import okhttp3.MediaType;
 import okhttp3.RequestBody;
@@ -148,13 +151,13 @@ public class SupabaseRecipeService implements IRecipeService {
             // the recipe row creation on failure).
             final List<IngredientInput> ingredientsRef = ingredients;
             if (thumbnailBytes == null) {
-              createRecipeRow(userId, title, description, videoUrl, null,
+              createRecipeRow(userId, title, description, videoUrl, null, null,
                   tags, prepTimeMinutes, cookTimeMinutes,
                   estimatedCalories, withIngredients(ingredientsRef, callback));
               return;
             }
             uploadThumbnail(thumbnailBytes, thumbnailStoragePath, thumbUrl ->
-                createRecipeRow(userId, title, description, videoUrl, thumbUrl,
+                createRecipeRow(userId, title, description, videoUrl, thumbUrl, null,
                     tags, prepTimeMinutes, cookTimeMinutes,
                     estimatedCalories, withIngredients(ingredientsRef, callback)));
           }
@@ -164,6 +167,55 @@ public class SupabaseRecipeService implements IRecipeService {
             callback.onError("Video upload error: " + t.getMessage());
           }
         });
+  }
+
+  /** Photos are compressed and uploaded one at a time on this thread, off the UI thread. */
+  private static final ExecutorService PHOTO_UPLOAD_EXECUTOR =
+      Executors.newSingleThreadExecutor();
+
+  /** Storage bucket for photo-carousel images. Public read, owner-folder write. */
+  private static final String IMAGES_BUCKET = "images";
+
+  @Override
+  public void uploadPhotoRecipe(Context context, List<Uri> imageUris, String title,
+      String description, String[] tags, List<IngredientInput> ingredients,
+      int prepTimeMinutes, int cookTimeMinutes, double estimatedCalories,
+      RecipeCallback callback) {
+    if (imageUris == null || imageUris.isEmpty()) {
+      callback.onError("No photos selected");
+      return;
+    }
+    String userId = AuthManager.getInstance().getCurrentUser().getId();
+    String postId = UUID.randomUUID().toString();
+    Context appContext = context.getApplicationContext();
+    List<Uri> uris = new ArrayList<>(imageUris);
+
+    PHOTO_UPLOAD_EXECUTOR.execute(() -> {
+      List<String> imageUrls = new ArrayList<>();
+      for (int i = 0; i < uris.size(); i++) {
+        String storagePath = userId + "/" + postId + "/" + i + ".jpg";
+        try {
+          byte[] jpeg = PhotoCompressor.compress(appContext, uris.get(i));
+          RequestBody body = RequestBody.create(MediaType.parse("image/jpeg"), jpeg);
+          Response<ResponseBody> response = storageApi
+              .uploadFile(IMAGES_BUCKET, storagePath, "image/jpeg", body)
+              .execute();
+          if (!response.isSuccessful()) {
+            callback.onError("Photo " + (i + 1) + " upload failed: " + response.code());
+            return;
+          }
+          imageUrls.add(Constants.STORAGE_BASE_URL + "object/public/"
+              + IMAGES_BUCKET + "/" + storagePath);
+        } catch (IOException e) {
+          Log.e(TAG, "Photo upload failed", e);
+          callback.onError("Photo " + (i + 1) + " could not be uploaded: " + e.getMessage());
+          return;
+        }
+      }
+      createRecipeRow(userId, title, description, null, imageUrls.get(0),
+          imageUrls.toArray(new String[0]), tags, prepTimeMinutes, cookTimeMinutes,
+          estimatedCalories, withIngredients(ingredients, callback));
+    });
   }
 
   /** Simple single-arg callback for the thumbnail upload step. */
@@ -255,7 +307,7 @@ public class SupabaseRecipeService implements IRecipeService {
    * Creates the recipe row in PostgREST after the video has been uploaded.
    */
   private void createRecipeRow(String authorId, String title,
-      String description, String videoUrl, String thumbnailUrl,
+      String description, String videoUrl, String thumbnailUrl, String[] imageUrls,
       String[] tags, int prepTimeMinutes, int cookTimeMinutes,
       double estimatedCalories, RecipeCallback callback) {
     UploadRecipeRequest request = new UploadRecipeRequest();
@@ -264,6 +316,7 @@ public class SupabaseRecipeService implements IRecipeService {
     request.description = description;
     request.videoUrl = videoUrl;
     request.thumbnailUrl = thumbnailUrl;
+    request.imageUrls = imageUrls;
     request.tags = tags;
     request.prepTimeMinutes = prepTimeMinutes;
     request.cookTimeMinutes = cookTimeMinutes;

@@ -80,9 +80,9 @@ public class GridAdapter extends RecyclerView.Adapter<GridAdapter.ViewHolder> {
           holder.itemView.getContext(), colors[position % colors.length]));
       holder.ivRecipeThumb.setImageResource(R.drawable.ic_burger_foodtok);
       holder.ivRecipeThumb.setPadding(42, 42, 42, 42);
-    } else if (!TextUtils.isEmpty(recipe.getThumbnailUrl())) {
+    } else if (!TextUtils.isEmpty(recipe.getCoverImageUrl())) {
       Glide.with(holder.ivRecipeThumb)
-          .load(recipe.getThumbnailUrl())
+          .load(recipe.getCoverImageUrl())
           .centerCrop()
           .into(holder.ivRecipeThumb);
     } else {

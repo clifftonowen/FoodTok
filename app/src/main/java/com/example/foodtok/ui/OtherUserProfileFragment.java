@@ -197,7 +197,7 @@ public class OtherUserProfileFragment extends Fragment {
     private void fetchRecipes() {
         ApiClient.getSupabaseApi().getRecipesByAuthor(
                 "eq." + profileUserId,
-                "id,author_id,title,description,video_url,thumbnail_url,tags,prep_time_minutes,cook_time_minutes,estimated_calories,created_at"
+                "id,author_id,title,description,video_url,thumbnail_url,image_urls,tags,prep_time_minutes,cook_time_minutes,estimated_calories,created_at"
         ).enqueue(new Callback<List<RecipeDto>>() {
             @Override
             public void onResponse(Call<List<RecipeDto>> call, Response<List<RecipeDto>> response) {

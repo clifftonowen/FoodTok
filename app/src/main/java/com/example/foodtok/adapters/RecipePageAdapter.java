@@ -43,6 +43,7 @@ import retrofit2.Response;
 
 import androidx.annotation.NonNull;
 import androidx.media3.ui.PlayerView;
+import androidx.viewpager2.widget.ViewPager2;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
@@ -149,7 +150,7 @@ public class RecipePageAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
   public void onViewAttachedToWindow(
       @NonNull RecyclerView.ViewHolder holder) {
     super.onViewAttachedToWindow(holder);
-    if (holder instanceof VideoViewHolder && playerPool != null) {
+    if (holder instanceof VideoViewHolder && playerPool != null && !recipe.isPhotoPost()) {
       playerPool.attach(feedPosition,
           ((VideoViewHolder) holder).videoView);
     }
@@ -337,10 +338,10 @@ public class RecipePageAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
       return;
     }
 
-    String thumbnail = recipe.getThumbnailUrl();
-    if (thumbnail != null && !thumbnail.trim().isEmpty()) {
+    String cover = recipe.getCoverImageUrl();
+    if (cover != null) {
       Glide.with(heroImage)
-          .load(thumbnail.trim())
+          .load(cover)
           .centerCrop()
           .into(heroImage);
     } else {
@@ -421,9 +422,11 @@ public class RecipePageAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
   // ── Video page (center) ─────────────────────────────────────────────
 
   private void bindVideo(VideoViewHolder holder) {
-    if (playerPool != null) {
+    boolean photoPost = recipe.isPhotoPost();
+    if (playerPool != null && !photoPost) {
       playerPool.attach(feedPosition, holder.videoView);
     }
+    bindPhotoCarousel(holder, photoPost);
 
     if (PreviewMode.isEnabled()) {
       int[] previewColors = {
@@ -442,15 +445,19 @@ public class RecipePageAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
 
     // Tap the video surface to toggle play/pause. Center overlay reflects state.
     holder.playPauseOverlay.setVisibility(View.GONE);
-    holder.videoView.setOnClickListener(v -> {
-      androidx.media3.common.Player player = holder.videoView.getPlayer();
-      if (player == null) {
-        return;
-      }
-      boolean willPlay = !player.getPlayWhenReady();
-      player.setPlayWhenReady(willPlay);
-      holder.playPauseOverlay.setVisibility(willPlay ? View.GONE : View.VISIBLE);
-    });
+    if (photoPost) {
+      holder.videoView.setOnClickListener(null);
+    } else {
+      holder.videoView.setOnClickListener(v -> {
+        androidx.media3.common.Player player = holder.videoView.getPlayer();
+        if (player == null) {
+          return;
+        }
+        boolean willPlay = !player.getPlayWhenReady();
+        player.setPlayWhenReady(willPlay);
+        holder.playPauseOverlay.setVisibility(willPlay ? View.GONE : View.VISIBLE);
+      });
+    }
 
     holder.recipeTitleText.setText(recipe.getTitle());
 
@@ -1035,6 +1042,72 @@ public class RecipePageAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
     }
   }
 
+  /**
+   * Shows the photo carousel for photo posts and hides it for video posts.
+   * Photo posts hide the video surface entirely, so no black PlayerView shows behind the photos.
+   */
+  private void bindPhotoCarousel(VideoViewHolder holder, boolean photoPost) {
+    if (holder.carouselPageCallback != null) {
+      holder.imageCarousel.unregisterOnPageChangeCallback(holder.carouselPageCallback);
+      holder.carouselPageCallback = null;
+    }
+    if (!photoPost) {
+      holder.imageCarouselHost.setVisibility(View.GONE);
+      holder.carouselCounterText.setVisibility(View.GONE);
+      holder.carouselDots.setVisibility(View.GONE);
+      holder.imageCarousel.setAdapter(null);
+      holder.videoView.setVisibility(View.VISIBLE);
+      return;
+    }
+
+    List<String> imageUrls = recipe.getImageUrls();
+    holder.videoView.setVisibility(View.GONE);
+    holder.imageCarouselHost.setVisibility(View.VISIBLE);
+    holder.imageCarousel.setAdapter(new ImageCarouselAdapter(imageUrls));
+    // Neighbouring photos are already loaded when the user swipes.
+    holder.imageCarousel.setOffscreenPageLimit(1);
+
+    int count = imageUrls.size();
+    boolean showIndicators = count > 1;
+    holder.carouselCounterText.setVisibility(showIndicators ? View.VISIBLE : View.GONE);
+    holder.carouselDots.setVisibility(showIndicators ? View.VISIBLE : View.GONE);
+    if (!showIndicators) {
+      return;
+    }
+    buildCarouselDots(holder.carouselDots, count);
+    updateCarouselIndicators(holder, 0, count);
+    holder.carouselPageCallback = new ViewPager2.OnPageChangeCallback() {
+      @Override
+      public void onPageSelected(int position) {
+        updateCarouselIndicators(holder, position, count);
+      }
+    };
+    holder.imageCarousel.registerOnPageChangeCallback(holder.carouselPageCallback);
+  }
+
+  private void buildCarouselDots(LinearLayout dots, int count) {
+    dots.removeAllViews();
+    Context context = dots.getContext();
+    int size = Math.round(6 * context.getResources().getDisplayMetrics().density);
+    int gap = Math.round(3 * context.getResources().getDisplayMetrics().density);
+    for (int i = 0; i < count; i++) {
+      View dot = new View(context);
+      LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(size, size);
+      params.setMargins(gap, 0, gap, 0);
+      dot.setLayoutParams(params);
+      dot.setBackgroundResource(R.drawable.bg_carousel_dot);
+      dots.addView(dot);
+    }
+  }
+
+  private void updateCarouselIndicators(VideoViewHolder holder, int position, int count) {
+    holder.carouselCounterText.setText(holder.itemView.getContext()
+        .getString(R.string.carousel_counter, position + 1, count));
+    for (int i = 0; i < holder.carouselDots.getChildCount(); i++) {
+      holder.carouselDots.getChildAt(i).setAlpha(i == position ? 1f : 0.4f);
+    }
+  }
+
   static class VideoViewHolder extends RecyclerView.ViewHolder {
     final PlayerView videoView;
     final ImageView stubArtwork;
@@ -1053,6 +1126,11 @@ public class RecipePageAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
     final TextView saveCountText;
     final ImageView notInterestedButton;
     final ImageView playPauseOverlay;
+    final View imageCarouselHost;
+    final ViewPager2 imageCarousel;
+    final TextView carouselCounterText;
+    final LinearLayout carouselDots;
+    ViewPager2.OnPageChangeCallback carouselPageCallback;
 
     // Local toggle/count state used for optimistic UI updates so a
     // like/save/not-interested tap never needs to notifyDataSetChanged
@@ -1067,6 +1145,10 @@ public class RecipePageAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
       super(itemView);
       videoView = itemView.findViewById(R.id.recipeVideoView);
       stubArtwork = itemView.findViewById(R.id.stubArtwork);
+      imageCarouselHost = itemView.findViewById(R.id.recipeImageCarouselHost);
+      imageCarousel = itemView.findViewById(R.id.recipeImageCarousel);
+      carouselCounterText = itemView.findViewById(R.id.carouselCounterText);
+      carouselDots = itemView.findViewById(R.id.carouselDots);
       usernameText = itemView.findViewById(R.id.usernameText);
       authorNameText = itemView.findViewById(R.id.authorNameText);
       recipeTitleText = itemView.findViewById(R.id.recipeTitleText);

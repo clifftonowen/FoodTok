@@ -37,6 +37,10 @@ public class RecipeDto {
   @SerializedName("tags")
   public String[] tags;
 
+  /** Photo carousel URLs in display order; empty or null for video posts. */
+  @SerializedName("image_urls")
+  public String[] imageUrls;
+
   @SerializedName("prep_time_minutes")
   public int prepTimeMinutes;
 
@@ -78,6 +82,7 @@ public class RecipeDto {
     Recipe recipe = new Recipe(id, title, videoUrl, tagList, ingredientList);
     recipe.setDescription(description);
     recipe.setThumbnailUrl(thumbnailUrl);
+    recipe.setImageUrls(imageUrls != null ? Arrays.asList(imageUrls) : null);
     recipe.setAuthorId(authorId);
     recipe.setPrepTimeMinutes(prepTimeMinutes);
     recipe.setCookTimeMinutes(cookTimeMinutes);

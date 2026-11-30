@@ -9,6 +9,7 @@ import android.view.View;
 import android.view.ViewGroup;
 
 import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.PickVisualMediaRequest;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -16,8 +17,17 @@ import androidx.fragment.app.Fragment;
 
 import com.example.foodtok.R;
 
-/** Fragment for the Create tab. Provides camera and gallery video capture options. */
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * Fragment for the Create tab. Offers three ways to start a post: record a video, pick a video
+ * from the gallery, or pick up to {@link #MAX_PHOTOS} photos for a swipeable photo post.
+ */
 public class CreateFragment extends Fragment {
+
+  /** Largest photo carousel a single post can hold. */
+  public static final int MAX_PHOTOS = 10;
 
   private final ActivityResultLauncher<Intent> cameraLauncher =
       registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), result -> {
@@ -37,6 +47,10 @@ public class CreateFragment extends Fragment {
         onMediaSelected(uri);
       });
 
+  private final ActivityResultLauncher<PickVisualMediaRequest> photosLauncher =
+      registerForActivityResult(
+          new ActivityResultContracts.PickMultipleVisualMedia(MAX_PHOTOS), this::onPhotosSelected);
+
   @Nullable
   @Override
   public View onCreateView(@NonNull LayoutInflater inflater,
@@ -51,6 +65,7 @@ public class CreateFragment extends Fragment {
 
     view.findViewById(R.id.btn_open_camera).setOnClickListener(v -> openCamera());
     view.findViewById(R.id.btn_open_gallery).setOnClickListener(v -> openGallery());
+    view.findViewById(R.id.btn_open_photos).setOnClickListener(v -> openPhotoPicker());
   }
 
   // --- Private helpers ---
@@ -66,16 +81,34 @@ public class CreateFragment extends Fragment {
     galleryLauncher.launch("video/*");
   }
 
-  private void onMediaSelected(Uri mediaUri) {
-    // 1. Instantiate the destination fragment
-    UploadRecipeFragment uploadFragment = new UploadRecipeFragment();
+  private void openPhotoPicker() {
+    photosLauncher.launch(new PickVisualMediaRequest.Builder()
+        .setMediaType(ActivityResultContracts.PickVisualMedia.ImageOnly.INSTANCE)
+        .build());
+  }
 
-    // 2. Package the URI into a Bundle
+  private void onPhotosSelected(List<Uri> uris) {
+    if (uris == null || uris.isEmpty()) {
+      return;
+    }
+    ArrayList<String> uriStrings = new ArrayList<>();
+    for (Uri uri : uris) {
+      uriStrings.add(uri.toString());
+    }
+    Bundle args = new Bundle();
+    args.putStringArrayList(UploadRecipeFragment.ARG_IMAGE_URIS, uriStrings);
+    openUploadForm(args);
+  }
+
+  private void onMediaSelected(Uri mediaUri) {
     Bundle args = new Bundle();
     args.putString("video_uri", mediaUri.toString());
-    uploadFragment.setArguments(args);
+    openUploadForm(args);
+  }
 
-    // 3. Execute the fragment transaction
+  private void openUploadForm(Bundle args) {
+    UploadRecipeFragment uploadFragment = new UploadRecipeFragment();
+    uploadFragment.setArguments(args);
     requireActivity().getSupportFragmentManager()
         .beginTransaction()
         .replace(R.id.fragmentContainer, uploadFragment)

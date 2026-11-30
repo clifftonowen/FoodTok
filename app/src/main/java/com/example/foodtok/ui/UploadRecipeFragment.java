@@ -24,6 +24,7 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.fragment.app.Fragment;
 
+import com.bumptech.glide.Glide;
 import com.example.foodtok.R;
 import com.example.foodtok.auth.AuthManager;
 import com.example.foodtok.models.Ingredient;
@@ -39,7 +40,8 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 /**
  * Fragment that lets a user fill in the metadata for a newly recorded/selected
- * video and post it as a Recipe. Receives the video Uri as an argument.
+ * video, or a set of photos, and post it as a Recipe. Receives either the video Uri
+ * ({@code video_uri}) or the photo Uris ({@link #ARG_IMAGE_URIS}) as arguments.
  *
  * Only the title is required — all other fields are optional and can be
  * filled in by the Gemini enrichment service after posting.
@@ -48,6 +50,9 @@ public class UploadRecipeFragment extends Fragment {
 
   private static final String ARG_VIDEO_URI = "video_uri";
 
+  /** Argument key for the photo Uris of a photo post, as strings in display order. */
+  public static final String ARG_IMAGE_URIS = "image_uris";
+
   // NumberPicker bounds for prep/cook times
   private static final int TIME_MIN = 0;
   private static final int TIME_MAX = 240; // 4 hours is a reasonable upper bound
@@ -55,8 +60,10 @@ public class UploadRecipeFragment extends Fragment {
   private static final int COOK_TIME_DEFAULT = 20;
 
   private Uri videoUri;
+  private final List<Uri> imageUris = new ArrayList<>();
 
   private ImageView videoThumbnail;
+  private TextView photoCountBadge;
   private EditText titleInput;
   private EditText tagNameInput;
   private Button addTagButton;
@@ -92,6 +99,12 @@ public class UploadRecipeFragment extends Fragment {
       if (uriString != null) {
         videoUri = Uri.parse(uriString);
       }
+      ArrayList<String> imageStrings = getArguments().getStringArrayList(ARG_IMAGE_URIS);
+      if (imageStrings != null) {
+        for (String image : imageStrings) {
+          imageUris.add(Uri.parse(image));
+        }
+      }
     }
   }
 
@@ -110,7 +123,11 @@ public class UploadRecipeFragment extends Fragment {
     bindViews(view);
     setupInputFilters();
     setupNumberPickers();
-    setupVideoPreview();
+    if (imageUris.isEmpty()) {
+      setupVideoPreview();
+    } else {
+      setupPhotoPreview();
+    }
 
     addTagButton.setOnClickListener(v -> addTagRow());
     addIngredientButton.setOnClickListener(v -> addIngredientRow());
@@ -119,6 +136,7 @@ public class UploadRecipeFragment extends Fragment {
 
   private void bindViews(View view) {
     videoThumbnail = view.findViewById(R.id.videoThumbnail);
+    photoCountBadge = view.findViewById(R.id.photoCountBadge);
     titleInput = view.findViewById(R.id.titleInput);
     tagNameInput = view.findViewById(R.id.tagNameInput);
     addTagButton = view.findViewById(R.id.addTagButton);
@@ -164,6 +182,15 @@ public class UploadRecipeFragment extends Fragment {
     cookTimePicker.setMaxValue(TIME_MAX);
     cookTimePicker.setValue(COOK_TIME_DEFAULT);
     cookTimePicker.setWrapSelectorWheel(false);
+  }
+
+  private void setupPhotoPreview() {
+    videoThumbnail.setContentDescription("Photo preview");
+    Glide.with(videoThumbnail).load(imageUris.get(0)).fitCenter().into(videoThumbnail);
+    if (imageUris.size() > 1) {
+      photoCountBadge.setText(getString(R.string.upload_more_photos, imageUris.size() - 1));
+      photoCountBadge.setVisibility(View.VISIBLE);
+    }
   }
 
   private void setupVideoPreview() {
@@ -333,8 +360,8 @@ public class UploadRecipeFragment extends Fragment {
       titleInput.requestFocus();
       return;
     }
-    if (videoUri == null) {
-      Toast.makeText(requireContext(), "No video selected",
+    if (videoUri == null && imageUris.isEmpty()) {
+      Toast.makeText(requireContext(), "No video or photos selected",
           Toast.LENGTH_SHORT).show();
       return;
     }
@@ -376,12 +403,21 @@ public class UploadRecipeFragment extends Fragment {
     postButton.setEnabled(false);
     postButton.setText("Uploading…");
 
-    RecipeServiceProvider.getRecipeService().uploadRecipe(
-        requireContext(), videoUri, title, description,
-        tagValues.toArray(new String[0]),
-        ingredientValues,
-        prepTime, cookTime, calories,
-        new RecipeCallback() {
+    RecipeCallback callback = buildUploadCallback();
+    String[] tags = tagValues.toArray(new String[0]);
+    if (imageUris.isEmpty()) {
+      RecipeServiceProvider.getRecipeService().uploadRecipe(
+          requireContext(), videoUri, title, description, tags, ingredientValues,
+          prepTime, cookTime, calories, callback);
+    } else {
+      RecipeServiceProvider.getRecipeService().uploadPhotoRecipe(
+          requireContext(), new ArrayList<>(imageUris), title, description, tags,
+          ingredientValues, prepTime, cookTime, calories, callback);
+    }
+  }
+
+  private RecipeCallback buildUploadCallback() {
+    return new RecipeCallback() {
           @Override
           public void onSuccess(Recipe recipe) {
             if (getActivity() == null) {
@@ -411,7 +447,7 @@ public class UploadRecipeFragment extends Fragment {
               postButton.setText("Post");
             });
           }
-        });
+        };
   }
 
   private double parseDoubleSafe(String s, double fallback) {

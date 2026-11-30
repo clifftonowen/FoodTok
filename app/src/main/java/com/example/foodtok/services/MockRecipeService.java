@@ -71,6 +71,34 @@ public class MockRecipeService implements IRecipeService {
   }
 
   @Override
+  public void uploadPhotoRecipe(Context context, List<Uri> imageUris, String title,
+      String description, String[] tags, List<IngredientInput> ingredients,
+      int prepTimeMinutes, int cookTimeMinutes, double estimatedCalories,
+      RecipeCallback callback) {
+    List<Ingredient> domainIngredients = new ArrayList<>();
+    if (ingredients != null) {
+      for (IngredientInput input : ingredients) {
+        domainIngredients.add(new Ingredient(
+            input.getName(), 0, input.getQuantity(), false));
+      }
+    }
+    List<String> imageUrls = new ArrayList<>();
+    for (Uri uri : imageUris) {
+      imageUrls.add(uri.toString());
+    }
+    Recipe recipe = new Recipe(UUID.randomUUID().toString(),
+        title, "", Arrays.asList(tags), domainIngredients);
+    recipe.setImageUrls(imageUrls);
+    recipe.setDescription(description);
+    recipe.setPrepTimeMinutes(prepTimeMinutes);
+    recipe.setCookTimeMinutes(cookTimeMinutes);
+    recipe.setEstimatedCalories(estimatedCalories);
+    recipe.setAuthorName("Mock User");
+    mockRecipes.add(0, recipe);
+    callback.onSuccess(recipe);
+  }
+
+  @Override
   public void searchByIngredients(Set<String> searchTokens,
       RecipeListCallback callback) {
     List<Recipe> matched = new ArrayList<>();
