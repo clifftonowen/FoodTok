@@ -426,6 +426,10 @@ public class UploadRecipeFragment extends Fragment {
               return;
             }
             getActivity().runOnUiThread(() -> {
+              // The user may have left the form while the upload ran.
+              if (!isAdded()) {
+                return;
+              }
               Toast.makeText(requireContext(),
                   "Recipe \"" + recipe.getTitle() + "\" posted!",
                   Toast.LENGTH_LONG).show();
@@ -442,6 +446,9 @@ public class UploadRecipeFragment extends Fragment {
               return;
             }
             getActivity().runOnUiThread(() -> {
+              if (!isAdded()) {
+                return;
+              }
               Toast.makeText(requireContext(),
                   "Upload failed: " + message,
                   Toast.LENGTH_LONG).show();

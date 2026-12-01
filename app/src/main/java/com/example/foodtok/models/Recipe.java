@@ -18,6 +18,9 @@ public class Recipe {
   private String authorAvatarUrl;
   private List<String> tags;
   private List<Ingredient> ingredients;
+  /** Most photos a carousel post may hold; the database enforces the same limit. */
+  public static final int MAX_PHOTOS = 10;
+
   private List<String> imageUrls = new ArrayList<>();
   private int prepTimeMinutes;
   private int cookTimeMinutes;

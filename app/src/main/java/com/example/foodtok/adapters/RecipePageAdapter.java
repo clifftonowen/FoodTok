@@ -428,7 +428,8 @@ public class RecipePageAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
     }
     bindPhotoCarousel(holder, photoPost);
 
-    if (PreviewMode.isEnabled()) {
+    // Placeholder artwork stands in for a missing video; photo posts already have pictures.
+    if (PreviewMode.isEnabled() && !photoPost) {
       int[] previewColors = {
           R.color.foodtok_green_dark,
           R.color.foodtok_orange_dark,

@@ -123,6 +123,13 @@ def media_files(post, media_dir):
             os.path.join(media_dir, "thumbs", base + ".jpg")]
 
 
+def has_photo_metadata(path):
+    """True if a JPEG still carries EXIF or XMP, either of which can hold GPS location."""
+    with open(path, "rb") as fh:
+        head = fh.read(256 * 1024)
+    return b"Exif\x00\x00" in head or b"http://ns.adobe.com/xap/1.0/" in head
+
+
 def seed_post(sb, post, media_dir, dry_run):
     title = post["title"]
     if sb.title_exists(title):
@@ -185,6 +192,12 @@ def main():
     absent = [f for p in posts for f in media_files(p, args.media_dir) if not os.path.isfile(f)]
     if absent:
         sys.exit("Missing media files:\n  " + "\n  ".join(absent))
+
+    # The buckets are public, so photos must be stripped before they get here.
+    tagged = [f for p in posts for f in media_files(p, args.media_dir)
+              if f.lower().endswith(".jpg") and has_photo_metadata(f)]
+    if tagged:
+        sys.exit("Photos still carry EXIF/XMP metadata, strip it first:\n  " + "\n  ".join(tagged))
 
     sb = Supabase(props["SUPABASE_URL"], props["SUPABASE_ANON_KEY"])
     sb.login(props["SEED_EMAIL"], props["SEED_PASSWORD"])

@@ -5,6 +5,8 @@ import android.graphics.Bitmap;
 import android.media.MediaMetadataRetriever;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import android.util.Log;
 
 import com.example.foodtok.auth.AuthManager;
@@ -175,6 +177,7 @@ public class SupabaseRecipeService implements IRecipeService {
 
   /** Storage bucket for photo-carousel images. Public read, owner-folder write. */
   private static final String IMAGES_BUCKET = "images";
+  private static final Handler MAIN_HANDLER = new Handler(Looper.getMainLooper());
 
   @Override
   public void uploadPhotoRecipe(Context context, List<Uri> imageUris, String title,
@@ -183,6 +186,12 @@ public class SupabaseRecipeService implements IRecipeService {
       RecipeCallback callback) {
     if (imageUris == null || imageUris.isEmpty()) {
       callback.onError("No photos selected");
+      return;
+    }
+    // Older Androids fall back to a document picker that ignores the 10-photo limit; refuse here
+    // rather than upload files for a row the database will reject.
+    if (imageUris.size() > Recipe.MAX_PHOTOS) {
+      callback.onError("Pick at most " + Recipe.MAX_PHOTOS + " photos");
       return;
     }
     String userId = AuthManager.getInstance().getCurrentUser().getId();
@@ -201,14 +210,15 @@ public class SupabaseRecipeService implements IRecipeService {
               .uploadFile(IMAGES_BUCKET, storagePath, "image/jpeg", body)
               .execute();
           if (!response.isSuccessful()) {
-            callback.onError("Photo " + (i + 1) + " upload failed: " + response.code());
+            postError(callback, "Photo " + (i + 1) + " upload failed: " + response.code());
             return;
           }
           imageUrls.add(Constants.STORAGE_BASE_URL + "object/public/"
               + IMAGES_BUCKET + "/" + storagePath);
-        } catch (IOException e) {
+        } catch (IOException | RuntimeException | OutOfMemoryError e) {
+          // Anything else would end this worker silently and leave the form stuck on "Posting".
           Log.e(TAG, "Photo upload failed", e);
-          callback.onError("Photo " + (i + 1) + " could not be uploaded: " + e.getMessage());
+          postError(callback, "Photo " + (i + 1) + " could not be uploaded: " + e.getMessage());
           return;
         }
       }
@@ -216,6 +226,11 @@ public class SupabaseRecipeService implements IRecipeService {
           imageUrls.toArray(new String[0]), tags, prepTimeMinutes, cookTimeMinutes,
           estimatedCalories, withIngredients(ingredients, callback));
     });
+  }
+
+  /** Reports a failure on the main thread, as the Retrofit callbacks of the other paths do. */
+  private static void postError(RecipeCallback callback, String message) {
+    MAIN_HANDLER.post(() -> callback.onError(message));
   }
 
   /** Simple single-arg callback for the thumbnail upload step. */

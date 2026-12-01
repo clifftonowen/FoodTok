@@ -7,6 +7,7 @@ import android.provider.MediaStore;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.Toast;
 
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.PickVisualMediaRequest;
@@ -16,6 +17,7 @@ import androidx.annotation.Nullable;
 import androidx.fragment.app.Fragment;
 
 import com.example.foodtok.R;
+import com.example.foodtok.models.Recipe;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -27,7 +29,7 @@ import java.util.List;
 public class CreateFragment extends Fragment {
 
   /** Largest photo carousel a single post can hold. */
-  public static final int MAX_PHOTOS = 10;
+  public static final int MAX_PHOTOS = Recipe.MAX_PHOTOS;
 
   private final ActivityResultLauncher<Intent> cameraLauncher =
       registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), result -> {
@@ -90,6 +92,12 @@ public class CreateFragment extends Fragment {
   private void onPhotosSelected(List<Uri> uris) {
     if (uris == null || uris.isEmpty()) {
       return;
+    }
+    // The fallback document picker on older Androids does not enforce the limit.
+    if (uris.size() > MAX_PHOTOS) {
+      Toast.makeText(requireContext(),
+          getString(R.string.create_too_many_photos, MAX_PHOTOS), Toast.LENGTH_LONG).show();
+      uris = uris.subList(0, MAX_PHOTOS);
     }
     ArrayList<String> uriStrings = new ArrayList<>();
     for (Uri uri : uris) {

@@ -4,6 +4,7 @@ import android.content.Intent;
 import android.graphics.Typeface;
 import android.os.Bundle;
 import android.text.TextUtils;
+import android.util.Log;
 import android.view.HapticFeedbackConstants;
 import android.view.LayoutInflater;
 import android.view.View;
@@ -40,24 +41,32 @@ import com.example.foodtok.auth.AuthServiceProvider;
 import com.example.foodtok.services.InteractionCallback;
 import com.example.foodtok.services.InteractionServiceProvider;
 import com.example.foodtok.models.dto.FollowDto;
+import com.example.foodtok.models.dto.DeleteObjectsRequest;
 import com.example.foodtok.models.dto.RecipeDto;
 import com.example.foodtok.models.dto.SavedRecipeDto;
 import com.example.foodtok.models.dto.UserDto;
 import com.example.foodtok.services.SupabaseApi;
+import com.example.foodtok.services.SupabaseStorageApi;
 import com.example.foodtok.util.ApiClient;
 import com.example.foodtok.util.PreviewData;
+import com.example.foodtok.util.Constants;
 import com.example.foodtok.util.PreviewMode;
+import com.example.foodtok.util.StoragePaths;
 
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
+import okhttp3.ResponseBody;
+
 import retrofit2.Call;
 import retrofit2.Callback;
 import retrofit2.Response;
 
 public class ProfileUserFragment extends Fragment {
+
+    private static final String TAG = "ProfileUserFragment";
     private RecyclerView rvProfileRecipes;
     private ImageView ivProfilePic;
     private TextView tabMyRecipes, tabSaved, tvFollowerCount, tvFollowingCount, userName, tvDisplayName, tvRecipeCount;
@@ -446,7 +455,7 @@ public class ProfileUserFragment extends Fragment {
                             myRecipes.remove(recipe);
                             adapter.updateData(myRecipes);
                             tvRecipeCount.setText(String.valueOf(myRecipes.size()));
-                            Toast.makeText(getContext(), "Recipe deleted", Toast.LENGTH_SHORT).show();
+                            deleteRecipePhotos(recipe);
                         } else {
                             Toast.makeText(getContext(), "Failed to delete", Toast.LENGTH_SHORT).show();
                         }
@@ -456,6 +465,51 @@ public class ProfileUserFragment extends Fragment {
                     public void onFailure(Call<Void> call, Throwable t) {
                         if (!isAdded()) return;
                         Toast.makeText(getContext(), "Network error", Toast.LENGTH_SHORT).show();
+                    }
+                });
+    }
+
+    /**
+     * Removes a deleted photo post's files from the public "images" bucket, so its photos stop
+     * being reachable by URL, then confirms the delete. Video posts have no photos to remove.
+     */
+    private void deleteRecipePhotos(RecipeDto recipe) {
+        List<String> paths = new ArrayList<>();
+        if (recipe.imageUrls != null) {
+            for (String url : recipe.imageUrls) {
+                String path = StoragePaths.objectPathFromPublicUrl(
+                        url, Constants.STORAGE_BASE_URL, "images");
+                if (path != null) {
+                    paths.add(path);
+                }
+            }
+        }
+        if (paths.isEmpty()) {
+            Toast.makeText(getContext(), "Recipe deleted", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        ApiClient.getStorageClient().create(SupabaseStorageApi.class)
+                .deleteFiles("images", new DeleteObjectsRequest(paths))
+                .enqueue(new Callback<ResponseBody>() {
+                    @Override
+                    public void onResponse(Call<ResponseBody> call,
+                            Response<ResponseBody> response) {
+                        if (!response.isSuccessful()) {
+                            Log.w(TAG, "Photo cleanup failed: HTTP " + response.code());
+                        }
+                        if (isAdded()) {
+                            Toast.makeText(getContext(), "Recipe deleted",
+                                    Toast.LENGTH_SHORT).show();
+                        }
+                    }
+
+                    @Override
+                    public void onFailure(Call<ResponseBody> call, Throwable t) {
+                        Log.w(TAG, "Photo cleanup failed", t);
+                        if (isAdded()) {
+                            Toast.makeText(getContext(), "Recipe deleted",
+                                    Toast.LENGTH_SHORT).show();
+                        }
                     }
                 });
     }

@@ -68,7 +68,7 @@ public final class PhotoCompressor {
     Matrix matrix = new Matrix();
     matrix.postScale(
         (float) target[0] / bitmap.getWidth(), (float) target[1] / bitmap.getHeight());
-    matrix.postRotate(readRotationDegrees(resolver, uri));
+    applyExifOrientation(matrix, resolver, uri);
     Bitmap upright = Bitmap.createBitmap(
         bitmap, 0, 0, bitmap.getWidth(), bitmap.getHeight(), matrix, true);
     if (upright != bitmap) {
@@ -81,15 +81,22 @@ public final class PhotoCompressor {
     return out.toByteArray();
   }
 
-  private static int readRotationDegrees(ContentResolver resolver, Uri uri) {
+  /**
+   * Turns the photo the way its EXIF orientation says: rotate, then mirror for the four
+   * "flipped" orientations (front cameras and some editors write those). Same order as Glide.
+   */
+  private static void applyExifOrientation(Matrix matrix, ContentResolver resolver, Uri uri) {
     try (InputStream in = resolver.openInputStream(uri)) {
       if (in == null) {
-        return 0;
+        return;
       }
-      return new ExifInterface(in).getRotationDegrees();
+      ExifInterface exif = new ExifInterface(in);
+      matrix.postRotate(exif.getRotationDegrees());
+      if (exif.isFlipped()) {
+        matrix.postScale(-1, 1);
+      }
     } catch (IOException e) {
       android.util.Log.w("PhotoCompressor", "No EXIF orientation for " + uri, e);
-      return 0;
     }
   }
 }
