@@ -115,6 +115,7 @@ class Supabase:
 
 
 MAX_PHOTOS = 10  # same limit as Recipe.MAX_PHOTOS and the recipes_image_urls_max_10 CHECK
+IMAGES_BUCKET_MAX_BYTES = 5 * 1024 * 1024  # file_size_limit of the images bucket
 
 
 def media_files(post, media_dir):
@@ -152,7 +153,8 @@ def photo_metadata_problem(path):
             i += 2 if marker != 0xFF else 1
             continue
         if marker == 0xD9:  # end of image
-            return None
+            # Anything after it (a second image, appended EXIF) would be published unchecked.
+            return None if i + 2 == n else "data after the end of the image"
         if i + 4 > n:
             return "truncated JPEG"
         if marker in (0xE1, 0xED):
@@ -229,6 +231,15 @@ def main():
     too_many = [p["title"] for p in posts if len(p.get("photos") or []) > MAX_PHOTOS]
     if too_many:
         sys.exit(f"More than {MAX_PHOTOS} photos in: " + ", ".join(too_many))
+
+    # The images bucket refuses files over its limit. Checking now stops a post from failing
+    # half way through and leaving its earlier photos public with no recipe.
+    too_big = [f for p in posts for f in (os.path.join(args.media_dir, "photos", name)
+                                          for name in p.get("photos") or [])
+               if os.path.getsize(f) > IMAGES_BUCKET_MAX_BYTES]
+    if too_big:
+        sys.exit(f"Photos over {IMAGES_BUCKET_MAX_BYTES // (1024 * 1024)} MB:\n  "
+                 + "\n  ".join(too_big))
 
     # The buckets are public, so every image must be a stripped JPEG, whatever its file name.
     problems = [f"{f}: {why}" for p in posts for f, kind in media_files(p, args.media_dir)

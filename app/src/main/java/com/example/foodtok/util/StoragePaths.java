@@ -23,8 +23,9 @@ public final class StoragePaths {
    * @param storageBase the project's Storage base URL, ending in {@code /storage/v1/}
    * @param bucket the bucket the URL must belong to
    * @return the decoded key after the bucket, e.g. {@code uid/post/0.jpg}, or null if the URL
-   *     is not a public URL in that bucket of this project, has a malformed escape, or contains
-   *     a {@code ..} segment before or after decoding
+   *     is not a public URL in that bucket of this project, has a malformed escape, or has an
+   *     empty, {@code .} or {@code ..} path segment after decoding. Dots inside a file name,
+   *     such as {@code a..b.jpg}, are fine.
    */
   public static String objectPathFromPublicUrl(String url, String storageBase, String bucket) {
     if (url == null || storageBase == null || bucket == null) {
@@ -40,10 +41,20 @@ public final class StoragePaths {
       encoded = encoded.substring(0, query);
     }
     String path = percentDecode(encoded);
-    if (path == null || path.isEmpty() || path.contains("..")) {
+    if (path == null || !hasOnlyNamedSegments(path)) {
       return null;
     }
     return path;
+  }
+
+  /** True if every part of the key between slashes is a real name: not empty, "." or "..". */
+  private static boolean hasOnlyNamedSegments(String path) {
+    for (String segment : path.split("/", -1)) {
+      if (segment.isEmpty() || segment.equals(".") || segment.equals("..")) {
+        return false;
+      }
+    }
+    return true;
   }
 
   /**

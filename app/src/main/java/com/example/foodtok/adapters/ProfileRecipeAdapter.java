@@ -110,6 +110,8 @@ public class ProfileRecipeAdapter extends RecyclerView.Adapter<ProfileRecipeAdap
 
         // Thumbnail
         if (PreviewMode.isEnabled()) {
+            VideoThumbnailLoader.cancel(holder.ivRecipeThumb);
+            Glide.with(holder.itemView.getContext()).clear(holder.ivRecipeThumb);
             int[] colors = {R.color.foodtok_green_dark, R.color.foodtok_orange_dark,
                     R.color.foodtok_red, R.color.foodtok_green, R.color.foodtok_orange};
             holder.ivRecipeThumb.setBackgroundColor(ContextCompat.getColor(
@@ -117,11 +119,14 @@ public class ProfileRecipeAdapter extends RecyclerView.Adapter<ProfileRecipeAdap
             holder.ivRecipeThumb.setImageResource(R.drawable.ic_burger_foodtok);
             holder.ivRecipeThumb.setPadding(32, 32, 32, 32);
         } else if (!TextUtils.isEmpty(recipe.thumbnailUrl)) {
+            // Stop a frame still loading for the recipe this recycled cell showed before.
+            VideoThumbnailLoader.cancel(holder.ivRecipeThumb);
             Glide.with(holder.itemView.getContext())
                     .load(recipe.thumbnailUrl)
                     .centerCrop()
                     .into(holder.ivRecipeThumb);
         } else {
+            Glide.with(holder.itemView.getContext()).clear(holder.ivRecipeThumb);
             VideoThumbnailLoader.load(recipe.videoUrl, holder.ivRecipeThumb);
         }
 

@@ -45,6 +45,16 @@ public final class VideoThumbnailLoader {
 
   private VideoThumbnailLoader() {}
 
+  /**
+   * Forgets any frame still loading for {@code target}, so it cannot land on top of an image
+   * set by other means. Call before showing anything else in a recycled view.
+   *
+   * @param target the view that should stop waiting for a video frame
+   */
+  public static void cancel(ImageView target) {
+    PENDING.remove(target);
+  }
+
   public static void load(String videoUrl, ImageView target) {
     if (target == null) {
       return;

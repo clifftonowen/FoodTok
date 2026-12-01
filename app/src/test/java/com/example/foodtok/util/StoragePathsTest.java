@@ -65,6 +65,24 @@ public class StoragePathsTest {
   }
 
   @Test
+  public void dotsInsideFileName_areKept() {
+    assertEquals("user/post/a..b.jpg", StoragePaths.objectPathFromPublicUrl(
+        BASE + "object/public/images/user/post/a%2E%2Eb.jpg", BASE, "images"));
+  }
+
+  @Test
+  public void currentDirectorySegment_returnsNull() {
+    assertNull(StoragePaths.objectPathFromPublicUrl(
+        BASE + "object/public/images/user/%2E/0.jpg", BASE, "images"));
+  }
+
+  @Test
+  public void emptySegment_returnsNull() {
+    assertNull(StoragePaths.objectPathFromPublicUrl(
+        BASE + "object/public/images/user//0.jpg", BASE, "images"));
+  }
+
+  @Test
   public void nullUrl_returnsNull() {
     assertNull(StoragePaths.objectPathFromPublicUrl(null, BASE, "images"));
   }

@@ -484,17 +484,23 @@ public class ProfileUserFragment extends Fragment {
      */
     private void deleteRecipePhotos(RecipeDto recipe) {
         List<String> paths = new ArrayList<>();
+        int skipped = 0;
         if (recipe.imageUrls != null) {
             for (String url : recipe.imageUrls) {
                 String path = StoragePaths.objectPathFromPublicUrl(
                         url, Constants.STORAGE_BASE_URL, "images");
                 if (path != null) {
                     paths.add(path);
+                } else {
+                    // A URL we cannot turn into a key still points at a file we failed to remove.
+                    Log.w(TAG, "Photo URL is not a key in the images bucket: " + url);
+                    skipped++;
                 }
             }
         }
+        boolean allKeysKnown = skipped == 0;
         if (paths.isEmpty()) {
-            showDeleteResult(true);
+            showDeleteResult(allKeysKnown);
             return;
         }
         ApiClient.getStorageClient().create(SupabaseStorageApi.class)
@@ -511,7 +517,7 @@ public class ProfileUserFragment extends Fragment {
                             Log.w(TAG, "Photo cleanup removed " + removed + " of " + paths.size()
                                     + " (HTTP " + response.code() + ") for " + paths);
                         }
-                        showDeleteResult(removed >= paths.size());
+                        showDeleteResult(allKeysKnown && removed >= paths.size());
                     }
 
                     @Override

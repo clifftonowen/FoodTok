@@ -326,6 +326,8 @@ public class RecipePageAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
     heroImage.setScaleType(ImageView.ScaleType.CENTER_CROP);
 
     if (PreviewMode.isEnabled()) {
+      VideoThumbnailLoader.cancel(heroImage);
+      Glide.with(heroImage).clear(heroImage);
       int[] colors = {R.color.foodtok_green_dark, R.color.foodtok_orange_dark,
           R.color.foodtok_red, R.color.foodtok_green, R.color.foodtok_orange};
       heroImage.setBackgroundColor(ContextCompat.getColor(
@@ -339,12 +341,15 @@ public class RecipePageAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
     }
 
     String cover = recipe.getCoverImageUrl();
+    // Each branch stops the other loader, so a late result for a recycled page cannot win.
     if (cover != null) {
+      VideoThumbnailLoader.cancel(heroImage);
       Glide.with(heroImage)
           .load(cover)
           .centerCrop()
           .into(heroImage);
     } else {
+      Glide.with(heroImage).clear(heroImage);
       VideoThumbnailLoader.load(recipe.getVideoUrl(), heroImage);
     }
   }

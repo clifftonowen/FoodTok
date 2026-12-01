@@ -1,5 +1,6 @@
 package com.example.foodtok.ui;
 
+import android.content.Context;
 import android.net.Uri;
 import android.os.Bundle;
 import android.text.InputFilter;
@@ -57,6 +58,8 @@ public class UploadRecipeFragment extends Fragment {
   private static final String STATE_TAGS = "draft_tags";
   private static final String STATE_INGREDIENT_NAMES = "draft_ingredient_names";
   private static final String STATE_INGREDIENT_QUANTITIES = "draft_ingredient_quantities";
+  private static final String STATE_FORM_ID = "form_id";
+  private static final Handler MAIN = new Handler(Looper.getMainLooper());
 
   // NumberPicker bounds for prep/cook times
   private static final int TIME_MIN = 0;
@@ -83,6 +86,8 @@ public class UploadRecipeFragment extends Fragment {
   private EditText instructionsInput;
   private Button postButton;
   private UploadStatusViewModel uploadStatus;
+  /** Tells this form apart from others, so only the form that posted closes when it is done. */
+  private String formId;
 
   // Tag and ingredient rows kept across view recreation; see snapshotDraft().
   private ArrayList<String> draftTags;
@@ -105,10 +110,14 @@ public class UploadRecipeFragment extends Fragment {
   public void onCreate(@Nullable Bundle savedInstanceState) {
     super.onCreate(savedInstanceState);
     if (savedInstanceState != null) {
+      formId = savedInstanceState.getString(STATE_FORM_ID);
       draftTags = savedInstanceState.getStringArrayList(STATE_TAGS);
       draftIngredientNames = savedInstanceState.getStringArrayList(STATE_INGREDIENT_NAMES);
       draftIngredientQuantities =
           savedInstanceState.getStringArrayList(STATE_INGREDIENT_QUANTITIES);
+    }
+    if (formId == null) {
+      formId = UUID.randomUUID().toString();
     }
     if (getArguments() != null) {
       // Retrieve as String, then parse to Uri
@@ -151,7 +160,9 @@ public class UploadRecipeFragment extends Fragment {
     addIngredientButton.setOnClickListener(v -> addIngredientRow());
     postButton.setOnClickListener(v -> postRecipe());
 
-    uploadStatus = new ViewModelProvider(this).get(UploadStatusViewModel.class);
+    // Activity scope: an upload keeps running after the user leaves this form, and a new form
+    // must still see it.
+    uploadStatus = new ViewModelProvider(requireActivity()).get(UploadStatusViewModel.class);
     uploadStatus.getStatus().observe(getViewLifecycleOwner(), this::renderUploadStatus);
   }
 
@@ -360,6 +371,7 @@ public class UploadRecipeFragment extends Fragment {
   @Override
   public void onSaveInstanceState(@NonNull Bundle outState) {
     super.onSaveInstanceState(outState);
+    outState.putString(STATE_FORM_ID, formId);
     snapshotDraft();
     if (draftTags != null) {
       outState.putStringArrayList(STATE_TAGS, draftTags);
@@ -488,8 +500,8 @@ public class UploadRecipeFragment extends Fragment {
     double calories = parseDoubleSafe(
         caloriesInput.getText().toString(), 0.0);
 
-    // Also guards double taps, and taps on a form recreated while an upload runs.
-    if (!uploadStatus.tryStart()) {
+    // Also guards double taps, and any form opened while an earlier upload still runs.
+    if (!uploadStatus.tryStart(formId)) {
       return;
     }
 
@@ -508,21 +520,47 @@ public class UploadRecipeFragment extends Fragment {
 
   /**
    * The callback reports into the ViewModel rather than this fragment, because the fragment
-   * that started the upload may have been recreated or closed by the time it finishes.
+   * that started the upload may have been recreated or closed by the time it finishes. If no
+   * form is left to show the result, the callback shows it itself and clears the state, so the
+   * next form the user opens starts fresh.
    */
   private RecipeCallback buildUploadCallback() {
     UploadStatusViewModel status = uploadStatus;
+    Context appContext = requireContext().getApplicationContext();
     return new RecipeCallback() {
       @Override
       public void onSuccess(Recipe recipe) {
-        status.succeed(recipe.getTitle());
+        String title = recipe.getTitle();
+        MAIN.post(() -> {
+          if (status.hasForm()) {
+            status.succeed(title);
+          } else {
+            Toast.makeText(appContext, postedText(title), Toast.LENGTH_LONG).show();
+            status.acknowledge();
+          }
+        });
       }
 
       @Override
       public void onError(String message) {
-        status.fail(message);
+        MAIN.post(() -> {
+          if (status.hasForm()) {
+            status.fail(message);
+          } else {
+            Toast.makeText(appContext, failedText(message), Toast.LENGTH_LONG).show();
+            status.acknowledge();
+          }
+        });
       }
     };
+  }
+
+  private static String postedText(String title) {
+    return "Recipe \"" + title + "\" posted!";
+  }
+
+  private static String failedText(String message) {
+    return "Upload failed: " + message;
   }
 
   /** Shows the upload state; runs again for a recreated form, so it restores it too. */
@@ -534,16 +572,16 @@ public class UploadRecipeFragment extends Fragment {
         break;
       case DONE:
         uploadStatus.acknowledge();
-        Toast.makeText(requireContext(), "Recipe \"" + status.message + "\" posted!",
-            Toast.LENGTH_LONG).show();
-        if (getParentFragmentManager().getBackStackEntryCount() > 0) {
+        Toast.makeText(requireContext(), postedText(status.message), Toast.LENGTH_LONG).show();
+        // Only the form that posted closes; a form opened meanwhile may hold a new draft.
+        if (formId.equals(status.ownerId)
+            && getParentFragmentManager().getBackStackEntryCount() > 0) {
           getParentFragmentManager().popBackStack();
         }
         break;
       case FAILED:
         uploadStatus.acknowledge();
-        Toast.makeText(requireContext(), "Upload failed: " + status.message,
-            Toast.LENGTH_LONG).show();
+        Toast.makeText(requireContext(), failedText(status.message), Toast.LENGTH_LONG).show();
         break;
       case IDLE:
       default:
