@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Pill behind the "2/5" photo counter on carousel posts. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="@color/foodtok_overlay" />
+    <corners android:radius="999dp" />
+</shape>

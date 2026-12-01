@@ -72,17 +72,21 @@ public class GridAdapter extends RecyclerView.Adapter<GridAdapter.ViewHolder> {
     Recipe recipe = recipes.get(position);
     boolean isActive = (position == activePosition);
 
-    // Thumbnail
+    // Thumbnail. Each branch stops the other loader, so a late result from the recipe this
+    // recycled cell showed before cannot replace the new cover.
     if (PreviewMode.isEnabled()) {
+      VideoThumbnailLoader.cancel(holder.ivRecipeThumb);
+      Glide.with(holder.ivRecipeThumb).clear(holder.ivRecipeThumb);
       int[] colors = {R.color.foodtok_green_dark, R.color.foodtok_orange_dark,
           R.color.foodtok_red, R.color.foodtok_green, R.color.foodtok_orange};
       holder.ivRecipeThumb.setBackgroundColor(ContextCompat.getColor(
           holder.itemView.getContext(), colors[position % colors.length]));
       holder.ivRecipeThumb.setImageResource(R.drawable.ic_burger_foodtok);
       holder.ivRecipeThumb.setPadding(42, 42, 42, 42);
-    } else if (!TextUtils.isEmpty(recipe.getThumbnailUrl())) {
+    } else if (!TextUtils.isEmpty(recipe.getCoverImageUrl())) {
+      VideoThumbnailLoader.cancel(holder.ivRecipeThumb);
       Glide.with(holder.ivRecipeThumb)
-          .load(recipe.getThumbnailUrl())
+          .load(recipe.getCoverImageUrl())
           .centerCrop()
           .into(holder.ivRecipeThumb);
     } else {

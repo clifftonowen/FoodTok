@@ -23,6 +23,10 @@ public class UploadRecipeRequest {
   @SerializedName("tags")
   public String[] tags;
 
+  /** Photo carousel URLs in display order. Left null for video posts. */
+  @SerializedName("image_urls")
+  public String[] imageUrls;
+
   @SerializedName("prep_time_minutes")
   public int prepTimeMinutes;
 

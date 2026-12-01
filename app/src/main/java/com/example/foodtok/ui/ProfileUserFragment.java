@@ -4,6 +4,7 @@ import android.content.Intent;
 import android.graphics.Typeface;
 import android.os.Bundle;
 import android.text.TextUtils;
+import android.util.Log;
 import android.view.HapticFeedbackConstants;
 import android.view.LayoutInflater;
 import android.view.View;
@@ -40,24 +41,37 @@ import com.example.foodtok.auth.AuthServiceProvider;
 import com.example.foodtok.services.InteractionCallback;
 import com.example.foodtok.services.InteractionServiceProvider;
 import com.example.foodtok.models.dto.FollowDto;
+import com.example.foodtok.models.dto.DeleteObjectsRequest;
 import com.example.foodtok.models.dto.RecipeDto;
 import com.example.foodtok.models.dto.SavedRecipeDto;
 import com.example.foodtok.models.dto.UserDto;
 import com.example.foodtok.services.SupabaseApi;
+import com.example.foodtok.services.SupabaseStorageApi;
 import com.example.foodtok.util.ApiClient;
 import com.example.foodtok.util.PreviewData;
+import com.example.foodtok.util.Constants;
 import com.example.foodtok.util.PreviewMode;
+import com.example.foodtok.util.StoragePaths;
 
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
+import okhttp3.ResponseBody;
+
+import com.google.gson.JsonElement;
+import com.google.gson.JsonParser;
+
+import java.io.IOException;
+
 import retrofit2.Call;
 import retrofit2.Callback;
 import retrofit2.Response;
 
 public class ProfileUserFragment extends Fragment {
+
+    private static final String TAG = "ProfileUserFragment";
     private RecyclerView rvProfileRecipes;
     private ImageView ivProfilePic;
     private TextView tabMyRecipes, tabSaved, tvFollowerCount, tvFollowingCount, userName, tvDisplayName, tvRecipeCount;
@@ -441,12 +455,15 @@ public class ProfileUserFragment extends Fragment {
                 .enqueue(new Callback<Void>() {
                     @Override
                     public void onResponse(Call<Void> call, Response<Void> response) {
+                        if (response.isSuccessful()) {
+                            // Before the isAdded check: leaving Profile must not skip cleanup.
+                            deleteRecipePhotos(recipe);
+                        }
                         if (!isAdded()) return;
                         if (response.isSuccessful()) {
                             myRecipes.remove(recipe);
                             adapter.updateData(myRecipes);
                             tvRecipeCount.setText(String.valueOf(myRecipes.size()));
-                            Toast.makeText(getContext(), "Recipe deleted", Toast.LENGTH_SHORT).show();
                         } else {
                             Toast.makeText(getContext(), "Failed to delete", Toast.LENGTH_SHORT).show();
                         }
@@ -458,6 +475,83 @@ public class ProfileUserFragment extends Fragment {
                         Toast.makeText(getContext(), "Network error", Toast.LENGTH_SHORT).show();
                     }
                 });
+    }
+
+    /**
+     * Removes a deleted photo post's files from the public "images" bucket, so its photos stop
+     * being reachable by URL, then confirms the delete. Runs even if Profile has closed; only
+     * the toasts need the screen. Video posts have no photos to remove.
+     */
+    private void deleteRecipePhotos(RecipeDto recipe) {
+        List<String> paths = new ArrayList<>();
+        int skipped = 0;
+        if (recipe.imageUrls != null) {
+            for (String url : recipe.imageUrls) {
+                String path = StoragePaths.objectPathFromPublicUrl(
+                        url, Constants.STORAGE_BASE_URL, "images");
+                if (path != null) {
+                    paths.add(path);
+                } else {
+                    // A URL we cannot turn into a key still points at a file we failed to remove.
+                    Log.w(TAG, "Photo URL is not a key in the images bucket: " + url);
+                    skipped++;
+                }
+            }
+        }
+        boolean allKeysKnown = skipped == 0;
+        if (paths.isEmpty()) {
+            showDeleteResult(allKeysKnown);
+            return;
+        }
+        ApiClient.getStorageClient().create(SupabaseStorageApi.class)
+                .deleteFiles("images", new DeleteObjectsRequest(paths))
+                .enqueue(new Callback<ResponseBody>() {
+                    @Override
+                    public void onResponse(Call<ResponseBody> call,
+                            Response<ResponseBody> response) {
+                        // Storage answers 200 even when it removed nothing (a key it
+                        // cannot see), so count what it says it deleted.
+                        int removed = response.isSuccessful()
+                                ? countDeleted(response.body()) : 0;
+                        if (removed < paths.size()) {
+                            Log.w(TAG, "Photo cleanup removed " + removed + " of " + paths.size()
+                                    + " (HTTP " + response.code() + ") for " + paths);
+                        }
+                        showDeleteResult(allKeysKnown && removed >= paths.size());
+                    }
+
+                    @Override
+                    public void onFailure(Call<ResponseBody> call, Throwable t) {
+                        Log.w(TAG, "Photo cleanup failed for " + paths, t);
+                        showDeleteResult(false);
+                    }
+                });
+    }
+
+    /** Number of objects in Storage's delete reply, a JSON array of the removed objects. */
+    private static int countDeleted(ResponseBody body) {
+        if (body == null) {
+            return 0;
+        }
+        try {
+            JsonElement json = JsonParser.parseString(body.string());
+            return json.isJsonArray() ? json.getAsJsonArray().size() : 0;
+        } catch (IOException | RuntimeException e) {
+            Log.w(TAG, "Could not read Storage delete reply", e);
+            return 0;
+        } finally {
+            body.close();
+        }
+    }
+
+    private void showDeleteResult(boolean photosRemoved) {
+        if (!isAdded()) {
+            return;
+        }
+        Toast.makeText(getContext(), photosRemoved
+                        ? "Recipe deleted"
+                        : "Recipe deleted, but its photos could not be removed",
+                Toast.LENGTH_LONG).show();
     }
 
     private void fetchSavedRecipes() {
@@ -493,7 +587,7 @@ public class ProfileUserFragment extends Fragment {
 
                 api.getRecipesByIds(
                         idsBuilder.toString(),
-                        "id,author_id,title,description,video_url,thumbnail_url,tags,prep_time_minutes,cook_time_minutes,estimated_calories,created_at,recipe_ingredients(quantity,is_optional,ingredients(id,name,calories_per_100g)),profiles!author_id(id,username,avatar_url)"
+                        "id,author_id,title,description,video_url,thumbnail_url,image_urls,tags,prep_time_minutes,cook_time_minutes,estimated_calories,created_at,recipe_ingredients(quantity,is_optional,ingredients(id,name,calories_per_100g)),profiles!author_id(id,username,avatar_url)"
                 ).enqueue(new Callback<List<RecipeDto>>() {
                     @Override
                     public void onResponse(Call<List<RecipeDto>> call, Response<List<RecipeDto>> response) {
@@ -540,7 +634,7 @@ public class ProfileUserFragment extends Fragment {
 
         api.getRecipesByAuthor(
                 "eq." + userId,
-                "id,author_id,title,description,video_url,thumbnail_url,tags,prep_time_minutes,cook_time_minutes,estimated_calories,created_at,recipe_ingredients(quantity,is_optional,ingredients(id,name,calories_per_100g)),profiles!author_id(id,username,avatar_url)"
+                "id,author_id,title,description,video_url,thumbnail_url,image_urls,tags,prep_time_minutes,cook_time_minutes,estimated_calories,created_at,recipe_ingredients(quantity,is_optional,ingredients(id,name,calories_per_100g)),profiles!author_id(id,username,avatar_url)"
         ).enqueue(new Callback<List<RecipeDto>>() {
             @Override
             public void onResponse(Call<List<RecipeDto>> call, Response<List<RecipeDto>> response) {

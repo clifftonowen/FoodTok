@@ -1,5 +1,6 @@
 package com.example.foodtok.ui;
 
+import android.content.Context;
 import android.net.Uri;
 import android.os.Bundle;
 import android.text.InputFilter;
@@ -24,6 +25,7 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.fragment.app.Fragment;
 
+import com.bumptech.glide.Glide;
 import com.example.foodtok.R;
 import com.example.foodtok.auth.AuthManager;
 import com.example.foodtok.models.Ingredient;
@@ -39,7 +41,8 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 /**
  * Fragment that lets a user fill in the metadata for a newly recorded/selected
- * video and post it as a Recipe. Receives the video Uri as an argument.
+ * video, or a set of photos, and post it as a Recipe. Receives either the video Uri
+ * ({@code video_uri}) or the photo Uris ({@link #ARG_IMAGE_URIS}) as arguments.
  *
  * Only the title is required — all other fields are optional and can be
  * filled in by the Gemini enrichment service after posting.
@@ -48,6 +51,15 @@ public class UploadRecipeFragment extends Fragment {
 
   private static final String ARG_VIDEO_URI = "video_uri";
 
+  /** Argument key for the photo Uris of a photo post, as strings in display order. */
+  public static final String ARG_IMAGE_URIS = "image_uris";
+
+  private static final String STATE_TAGS = "draft_tags";
+  private static final String STATE_INGREDIENT_NAMES = "draft_ingredient_names";
+  private static final String STATE_INGREDIENT_QUANTITIES = "draft_ingredient_quantities";
+  private static final String STATE_FORM_ID = "form_id";
+  private static final Handler MAIN = new Handler(Looper.getMainLooper());
+
   // NumberPicker bounds for prep/cook times
   private static final int TIME_MIN = 0;
   private static final int TIME_MAX = 240; // 4 hours is a reasonable upper bound
@@ -55,8 +67,10 @@ public class UploadRecipeFragment extends Fragment {
   private static final int COOK_TIME_DEFAULT = 20;
 
   private Uri videoUri;
+  private final List<Uri> imageUris = new ArrayList<>();
 
   private ImageView videoThumbnail;
+  private TextView photoCountBadge;
   private EditText titleInput;
   private EditText tagNameInput;
   private Button addTagButton;
@@ -70,6 +84,14 @@ public class UploadRecipeFragment extends Fragment {
   private EditText caloriesInput;
   private EditText instructionsInput;
   private Button postButton;
+  private UploadTracker uploadStatus;
+  /** Tells this form apart from others, so only the form that posted closes when it is done. */
+  private String formId;
+
+  // Tag and ingredient rows kept across view recreation; see snapshotDraft().
+  private ArrayList<String> draftTags;
+  private ArrayList<String> draftIngredientNames;
+  private ArrayList<String> draftIngredientQuantities;
 
   /**
      * Factory method — preferred way to construct this fragment so the video
@@ -86,11 +108,27 @@ public class UploadRecipeFragment extends Fragment {
   @Override
   public void onCreate(@Nullable Bundle savedInstanceState) {
     super.onCreate(savedInstanceState);
+    if (savedInstanceState != null) {
+      formId = savedInstanceState.getString(STATE_FORM_ID);
+      draftTags = savedInstanceState.getStringArrayList(STATE_TAGS);
+      draftIngredientNames = savedInstanceState.getStringArrayList(STATE_INGREDIENT_NAMES);
+      draftIngredientQuantities =
+          savedInstanceState.getStringArrayList(STATE_INGREDIENT_QUANTITIES);
+    }
+    if (formId == null) {
+      formId = UUID.randomUUID().toString();
+    }
     if (getArguments() != null) {
       // Retrieve as String, then parse to Uri
       String uriString = getArguments().getString(ARG_VIDEO_URI);
       if (uriString != null) {
         videoUri = Uri.parse(uriString);
+      }
+      ArrayList<String> imageStrings = getArguments().getStringArrayList(ARG_IMAGE_URIS);
+      if (imageStrings != null) {
+        for (String image : imageStrings) {
+          imageUris.add(Uri.parse(image));
+        }
       }
     }
   }
@@ -108,17 +146,28 @@ public class UploadRecipeFragment extends Fragment {
     super.onViewCreated(view, savedInstanceState);
 
     bindViews(view);
+    restoreDraft();
     setupInputFilters();
     setupNumberPickers();
-    setupVideoPreview();
+    if (imageUris.isEmpty()) {
+      setupVideoPreview();
+    } else {
+      setupPhotoPreview();
+    }
 
     addTagButton.setOnClickListener(v -> addTagRow());
     addIngredientButton.setOnClickListener(v -> addIngredientRow());
     postButton.setOnClickListener(v -> postRecipe());
+
+    // Process-wide: an upload keeps running after the user leaves this form or the app's screen,
+    // and any new form must still see it.
+    uploadStatus = UploadTracker.getInstance();
+    uploadStatus.getStatus().observe(getViewLifecycleOwner(), this::renderUploadStatus);
   }
 
   private void bindViews(View view) {
     videoThumbnail = view.findViewById(R.id.videoThumbnail);
+    photoCountBadge = view.findViewById(R.id.photoCountBadge);
     titleInput = view.findViewById(R.id.titleInput);
     tagNameInput = view.findViewById(R.id.tagNameInput);
     addTagButton = view.findViewById(R.id.addTagButton);
@@ -164,6 +213,17 @@ public class UploadRecipeFragment extends Fragment {
     cookTimePicker.setMaxValue(TIME_MAX);
     cookTimePicker.setValue(COOK_TIME_DEFAULT);
     cookTimePicker.setWrapSelectorWheel(false);
+  }
+
+  private void setupPhotoPreview() {
+    videoThumbnail.setContentDescription("Photo preview");
+    Glide.with(videoThumbnail).load(imageUris.get(0)).fitCenter().into(videoThumbnail);
+    // The layout's hint talks about "your video"; photo posts have none.
+    instructionsInput.setHint(R.string.upload_instructions_hint_photos);
+    if (imageUris.size() > 1) {
+      photoCountBadge.setText(getString(R.string.upload_more_photos, imageUris.size() - 1));
+      photoCountBadge.setVisibility(View.VISIBLE);
+    }
   }
 
   private void setupVideoPreview() {
@@ -224,9 +284,12 @@ public class UploadRecipeFragment extends Fragment {
       return;
     }
 
-    LinearLayout row = buildRow("#" + name, name);
-    tagList.addView(row);
+    addTagView(name);
     tagNameInput.setText("");
+  }
+
+  private void addTagView(String name) {
+    tagList.addView(buildRow("#" + name, name));
   }
 
   /**
@@ -251,12 +314,76 @@ public class UploadRecipeFragment extends Fragment {
       quantity = "1";
     }
 
-    String display = "• " + name + "  (" + quantity + ")";
-    LinearLayout row = buildRow(display, name);
-    row.setTag(new String[]{name, quantity});
-    ingredientList.addView(row);
+    addIngredientView(name, quantity);
     ingredientNameInput.setText("");
     ingredientQuantityInput.setText("");
+  }
+
+  private void addIngredientView(String name, String quantity) {
+    LinearLayout row = buildRow("• " + name + "  (" + quantity + ")", name);
+    row.setTag(new String[]{name, quantity});
+    ingredientList.addView(row);
+  }
+
+  /**
+   * Copies the added tag and ingredient rows into fields. Those rows are built in code, so
+   * Android does not restore them when it recreates the view (rotation, theme change); without
+   * this the user would post an empty list without noticing.
+   */
+  private void snapshotDraft() {
+    if (tagList == null || ingredientList == null) {
+      return;
+    }
+    draftTags = new ArrayList<>();
+    for (int i = 0; i < tagList.getChildCount(); i++) {
+      Object tag = tagList.getChildAt(i).getTag();
+      if (tag instanceof String) {
+        draftTags.add((String) tag);
+      }
+    }
+    draftIngredientNames = new ArrayList<>();
+    draftIngredientQuantities = new ArrayList<>();
+    for (int i = 0; i < ingredientList.getChildCount(); i++) {
+      Object tag = ingredientList.getChildAt(i).getTag();
+      if (tag instanceof String[] && ((String[]) tag).length >= 2) {
+        draftIngredientNames.add(((String[]) tag)[0]);
+        draftIngredientQuantities.add(((String[]) tag)[1]);
+      }
+    }
+  }
+
+  /** Rebuilds the rows saved by {@link #snapshotDraft()} into a fresh view. */
+  private void restoreDraft() {
+    if (draftTags != null) {
+      for (String tag : draftTags) {
+        addTagView(tag);
+      }
+    }
+    if (draftIngredientNames != null && draftIngredientQuantities != null) {
+      int n = Math.min(draftIngredientNames.size(), draftIngredientQuantities.size());
+      for (int i = 0; i < n; i++) {
+        addIngredientView(draftIngredientNames.get(i), draftIngredientQuantities.get(i));
+      }
+    }
+  }
+
+  @Override
+  public void onSaveInstanceState(@NonNull Bundle outState) {
+    super.onSaveInstanceState(outState);
+    outState.putString(STATE_FORM_ID, formId);
+    snapshotDraft();
+    if (draftTags != null) {
+      outState.putStringArrayList(STATE_TAGS, draftTags);
+      outState.putStringArrayList(STATE_INGREDIENT_NAMES, draftIngredientNames);
+      outState.putStringArrayList(STATE_INGREDIENT_QUANTITIES, draftIngredientQuantities);
+    }
+  }
+
+  @Override
+  public void onDestroyView() {
+    // A fragment on the back stack loses its view but keeps its fields; save the rows first.
+    snapshotDraft();
+    super.onDestroyView();
   }
 
   /** Case-insensitive duplicate check against the String[]-tagged ingredient rows. */
@@ -333,8 +460,8 @@ public class UploadRecipeFragment extends Fragment {
       titleInput.requestFocus();
       return;
     }
-    if (videoUri == null) {
-      Toast.makeText(requireContext(), "No video selected",
+    if (videoUri == null && imageUris.isEmpty()) {
+      Toast.makeText(requireContext(), "No video or photos selected",
           Toast.LENGTH_SHORT).show();
       return;
     }
@@ -372,46 +499,95 @@ public class UploadRecipeFragment extends Fragment {
     double calories = parseDoubleSafe(
         caloriesInput.getText().toString(), 0.0);
 
-    // Disable button to prevent double-tap
-    postButton.setEnabled(false);
-    postButton.setText("Uploading…");
+    // Also guards double taps, and any form opened while an earlier upload still runs.
+    if (!uploadStatus.tryStart(formId)) {
+      return;
+    }
 
-    RecipeServiceProvider.getRecipeService().uploadRecipe(
-        requireContext(), videoUri, title, description,
-        tagValues.toArray(new String[0]),
-        ingredientValues,
-        prepTime, cookTime, calories,
-        new RecipeCallback() {
-          @Override
-          public void onSuccess(Recipe recipe) {
-            if (getActivity() == null) {
-              return;
-            }
-            getActivity().runOnUiThread(() -> {
-              Toast.makeText(requireContext(),
-                  "Recipe \"" + recipe.getTitle() + "\" posted!",
-                  Toast.LENGTH_LONG).show();
-              if (getParentFragmentManager()
-                  .getBackStackEntryCount() > 0) {
-                getParentFragmentManager().popBackStack();
-              }
-            });
-          }
+    RecipeCallback callback = buildUploadCallback();
+    String[] tags = tagValues.toArray(new String[0]);
+    if (imageUris.isEmpty()) {
+      RecipeServiceProvider.getRecipeService().uploadRecipe(
+          requireContext(), videoUri, title, description, tags, ingredientValues,
+          prepTime, cookTime, calories, callback);
+    } else {
+      RecipeServiceProvider.getRecipeService().uploadPhotoRecipe(
+          requireContext(), new ArrayList<>(imageUris), title, description, tags,
+          ingredientValues, prepTime, cookTime, calories, callback);
+    }
+  }
 
-          @Override
-          public void onError(String message) {
-            if (getActivity() == null) {
-              return;
-            }
-            getActivity().runOnUiThread(() -> {
-              Toast.makeText(requireContext(),
-                  "Upload failed: " + message,
-                  Toast.LENGTH_LONG).show();
-              postButton.setEnabled(true);
-              postButton.setText("Post");
-            });
+  /**
+   * The callback reports into the UploadTracker rather than this fragment, because the fragment
+   * that started the upload may have been recreated or closed by the time it finishes. If no
+   * form is left to show the result, the callback shows it itself and clears the state, so the
+   * next form the user opens starts fresh.
+   */
+  private RecipeCallback buildUploadCallback() {
+    UploadTracker status = uploadStatus;
+    Context appContext = requireContext().getApplicationContext();
+    return new RecipeCallback() {
+      @Override
+      public void onSuccess(Recipe recipe) {
+        String title = recipe.getTitle();
+        MAIN.post(() -> {
+          if (status.hasForm()) {
+            status.succeed(title);
+          } else {
+            Toast.makeText(appContext, postedText(title), Toast.LENGTH_LONG).show();
+            status.acknowledge();
           }
         });
+      }
+
+      @Override
+      public void onError(String message) {
+        MAIN.post(() -> {
+          if (status.hasForm()) {
+            status.fail(message);
+          } else {
+            Toast.makeText(appContext, failedText(message), Toast.LENGTH_LONG).show();
+            status.acknowledge();
+          }
+        });
+      }
+    };
+  }
+
+  private static String postedText(String title) {
+    return "Recipe \"" + title + "\" posted!";
+  }
+
+  private static String failedText(String message) {
+    return "Upload failed: " + message;
+  }
+
+  /** Shows the upload state; runs again for a recreated form, so it restores it too. */
+  private void renderUploadStatus(UploadTracker.Status status) {
+    switch (status.phase) {
+      case UPLOADING:
+        postButton.setEnabled(false);
+        postButton.setText("Uploading…");
+        break;
+      case DONE:
+        uploadStatus.acknowledge();
+        Toast.makeText(requireContext(), postedText(status.message), Toast.LENGTH_LONG).show();
+        // Only the form that posted closes; a form opened meanwhile may hold a new draft.
+        if (formId.equals(status.ownerId)
+            && getParentFragmentManager().getBackStackEntryCount() > 0) {
+          getParentFragmentManager().popBackStack();
+        }
+        break;
+      case FAILED:
+        uploadStatus.acknowledge();
+        Toast.makeText(requireContext(), failedText(status.message), Toast.LENGTH_LONG).show();
+        break;
+      case IDLE:
+      default:
+        postButton.setEnabled(true);
+        postButton.setText("Post");
+        break;
+    }
   }
 
   private double parseDoubleSafe(String s, double fallback) {

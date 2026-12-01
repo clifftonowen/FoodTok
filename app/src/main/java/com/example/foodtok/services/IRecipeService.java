@@ -49,6 +49,27 @@ public interface IRecipeService {
       RecipeCallback callback);
 
   /**
+   * Uploads a set of photos as one swipeable photo post and creates the recipe row.
+   * Photos are shrunk and stripped of EXIF data before upload. The first photo becomes the
+   * recipe's thumbnail.
+   *
+   * @param context  Android context for reading the photo Uris
+   * @param imageUris local Uris of the photos, in display order (1 or more)
+   * @param title    recipe title (required)
+   * @param description recipe description / instructions
+   * @param tags     array of tag strings
+   * @param ingredients list of {name, quantity} pairs for {@code recipe_ingredients}
+   * @param prepTimeMinutes prep time in minutes
+   * @param cookTimeMinutes cook time in minutes
+   * @param estimatedCalories estimated calorie count
+   * @param callback async result callback returning the created Recipe
+   */
+  void uploadPhotoRecipe(Context context, List<Uri> imageUris, String title,
+      String description, String[] tags, List<IngredientInput> ingredients,
+      int prepTimeMinutes, int cookTimeMinutes, double estimatedCalories,
+      RecipeCallback callback);
+
+  /**
    * Searches recipes by a set of selected tokens (ingredient names OR
    * recipe tags), ranked by the number of distinct tokens each recipe
    * matches. Uses logical OR — a recipe is returned if it matches at

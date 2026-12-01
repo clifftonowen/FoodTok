@@ -1,3 +1,11 @@
 <resources>
     <string name="app_name">FoodTok</string>
+    <string name="carousel_photo_description">Recipe photo %1$d of %2$d</string>
+    <string name="carousel_counter">%1$d/%2$d</string>
+    <string name="carousel_photo_generic">Recipe photo</string>
+    <string name="create_post_photos">Post photos</string>
+    <string name="create_too_many_photos">A post holds up to %1$d. The extra photos were left out.</string>
+    <string name="create_post_photos_subtitle">Pick up to 10 photos to swipe through</string>
+    <string name="upload_instructions_hint_photos">Leave blank to let AI generate them</string>
+    <string name="upload_more_photos">+%1$d more</string>
 </resources>

@@ -1,9 +1,11 @@
 package com.example.foodtok.services;
 
+import com.example.foodtok.models.dto.DeleteObjectsRequest;
 import okhttp3.RequestBody;
 import okhttp3.ResponseBody;
 import retrofit2.Call;
 import retrofit2.http.Body;
+import retrofit2.http.HTTP;
 import retrofit2.http.Header;
 import retrofit2.http.POST;
 import retrofit2.http.Path;
@@ -27,4 +29,15 @@ public interface SupabaseStorageApi {
       @Header("Content-Type") String contentType,
       @Body RequestBody body
   );
+
+  /**
+   * Deletes objects from a bucket. Storage only deletes objects the caller is allowed to see,
+   * and answers 200 with the list it actually removed.
+   *
+   * @param bucket the storage bucket name
+   * @param body   the object paths to delete
+   * @return response listing the deleted objects
+   */
+  @HTTP(method = "DELETE", path = "object/{bucket}", hasBody = true)
+  Call<ResponseBody> deleteFiles(@Path("bucket") String bucket, @Body DeleteObjectsRequest body);
 }

@@ -37,6 +37,10 @@ public class RecipeDto {
   @SerializedName("tags")
   public String[] tags;
 
+  /** Photo carousel URLs in display order; empty or null for video posts. */
+  @SerializedName("image_urls")
+  public String[] imageUrls;
+
   @SerializedName("prep_time_minutes")
   public int prepTimeMinutes;
 
@@ -56,6 +60,26 @@ public class RecipeDto {
   /** Nested join: author profile row via {@code profiles!author_id}. */
   @SerializedName("profiles")
   public UserDto author;
+
+  /**
+   * Returns the image to show for this recipe in a grid: the thumbnail, else the first photo of a
+   * photo post. Same rule as {@link Recipe#getCoverImageUrl()}.
+   *
+   * @return the cover image URL, or null if a video frame has to stand in
+   */
+  public String coverImageUrl() {
+    if (thumbnailUrl != null && !thumbnailUrl.trim().isEmpty()) {
+      return thumbnailUrl.trim();
+    }
+    if (imageUrls != null) {
+      for (String url : imageUrls) {
+        if (url != null && !url.trim().isEmpty()) {
+          return url.trim();
+        }
+      }
+    }
+    return null;
+  }
 
   /** Converts this DTO to the domain {@link Recipe} model. */
   public Recipe toDomain() {
@@ -78,6 +102,7 @@ public class RecipeDto {
     Recipe recipe = new Recipe(id, title, videoUrl, tagList, ingredientList);
     recipe.setDescription(description);
     recipe.setThumbnailUrl(thumbnailUrl);
+    recipe.setImageUrls(imageUrls != null ? Arrays.asList(imageUrls) : null);
     recipe.setAuthorId(authorId);
     recipe.setPrepTimeMinutes(prepTimeMinutes);
     recipe.setCookTimeMinutes(cookTimeMinutes);

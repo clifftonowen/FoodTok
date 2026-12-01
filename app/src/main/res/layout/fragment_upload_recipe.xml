@@ -29,15 +29,35 @@
             android:textColor="@color/foodtok_text_secondary"
             android:paddingBottom="12dp" />
 
-        <!-- Video thumbnail preview -->
-        <ImageView
-            android:id="@+id/videoThumbnail"
+        <!-- Media preview: a video frame, or the first photo of a photo post -->
+        <FrameLayout
             android:layout_width="match_parent"
-            android:layout_height="200dp"
-            android:scaleType="fitCenter"
-            android:adjustViewBounds="true"
-            android:background="@color/foodtok_divider"
-            android:contentDescription="Video preview" />
+            android:layout_height="wrap_content">
+
+            <ImageView
+                android:id="@+id/videoThumbnail"
+                android:layout_width="match_parent"
+                android:layout_height="200dp"
+                android:scaleType="fitCenter"
+                android:adjustViewBounds="true"
+                android:background="@color/foodtok_divider"
+                android:contentDescription="Video preview" />
+
+            <!-- "+3 more" badge when several photos are picked -->
+            <TextView
+                android:id="@+id/photoCountBadge"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="bottom|end"
+                android:layout_margin="8dp"
+                android:background="@drawable/bg_carousel_counter"
+                android:paddingHorizontal="10dp"
+                android:paddingVertical="3dp"
+                android:textColor="@color/foodtok_text_on_dark"
+                android:textSize="12sp"
+                android:textStyle="bold"
+                android:visibility="gone" />
+        </FrameLayout>
 
         <!-- Title / Caption (REQUIRED) -->
         <TextView
