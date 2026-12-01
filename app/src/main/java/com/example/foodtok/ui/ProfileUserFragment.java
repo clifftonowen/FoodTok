@@ -450,12 +450,15 @@ public class ProfileUserFragment extends Fragment {
                 .enqueue(new Callback<Void>() {
                     @Override
                     public void onResponse(Call<Void> call, Response<Void> response) {
+                        if (response.isSuccessful()) {
+                            // Before the isAdded check: leaving Profile must not skip cleanup.
+                            deleteRecipePhotos(recipe);
+                        }
                         if (!isAdded()) return;
                         if (response.isSuccessful()) {
                             myRecipes.remove(recipe);
                             adapter.updateData(myRecipes);
                             tvRecipeCount.setText(String.valueOf(myRecipes.size()));
-                            deleteRecipePhotos(recipe);
                         } else {
                             Toast.makeText(getContext(), "Failed to delete", Toast.LENGTH_SHORT).show();
                         }
@@ -471,7 +474,8 @@ public class ProfileUserFragment extends Fragment {
 
     /**
      * Removes a deleted photo post's files from the public "images" bucket, so its photos stop
-     * being reachable by URL, then confirms the delete. Video posts have no photos to remove.
+     * being reachable by URL, then confirms the delete. Runs even if Profile has closed; only
+     * the toasts need the screen. Video posts have no photos to remove.
      */
     private void deleteRecipePhotos(RecipeDto recipe) {
         List<String> paths = new ArrayList<>();
@@ -485,7 +489,7 @@ public class ProfileUserFragment extends Fragment {
             }
         }
         if (paths.isEmpty()) {
-            Toast.makeText(getContext(), "Recipe deleted", Toast.LENGTH_SHORT).show();
+            showDeleteResult(true);
             return;
         }
         ApiClient.getStorageClient().create(SupabaseStorageApi.class)
@@ -495,23 +499,28 @@ public class ProfileUserFragment extends Fragment {
                     public void onResponse(Call<ResponseBody> call,
                             Response<ResponseBody> response) {
                         if (!response.isSuccessful()) {
-                            Log.w(TAG, "Photo cleanup failed: HTTP " + response.code());
+                            Log.w(TAG, "Photo cleanup failed: HTTP " + response.code()
+                                    + " for " + paths);
                         }
-                        if (isAdded()) {
-                            Toast.makeText(getContext(), "Recipe deleted",
-                                    Toast.LENGTH_SHORT).show();
-                        }
+                        showDeleteResult(response.isSuccessful());
                     }
 
                     @Override
                     public void onFailure(Call<ResponseBody> call, Throwable t) {
-                        Log.w(TAG, "Photo cleanup failed", t);
-                        if (isAdded()) {
-                            Toast.makeText(getContext(), "Recipe deleted",
-                                    Toast.LENGTH_SHORT).show();
-                        }
+                        Log.w(TAG, "Photo cleanup failed for " + paths, t);
+                        showDeleteResult(false);
                     }
                 });
+    }
+
+    private void showDeleteResult(boolean photosRemoved) {
+        if (!isAdded()) {
+            return;
+        }
+        Toast.makeText(getContext(), photosRemoved
+                        ? "Recipe deleted"
+                        : "Recipe deleted, but its photos could not be removed",
+                Toast.LENGTH_LONG).show();
     }
 
     private void fetchSavedRecipes() {

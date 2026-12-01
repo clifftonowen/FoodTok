@@ -123,11 +123,32 @@ def media_files(post, media_dir):
             os.path.join(media_dir, "thumbs", base + ".jpg")]
 
 
-def has_photo_metadata(path):
-    """True if a JPEG still carries EXIF or XMP, either of which can hold GPS location."""
+def photo_metadata_problem(path):
+    """Why an image may not go to a public bucket, or None if it is a clean JPEG.
+
+    Walks the JPEG segment headers up to the image data, so metadata anywhere in the header is
+    found. APP1 holds EXIF and XMP (both can carry GPS) and APP13 holds IPTC; JFIF (APP0) and
+    ICC colour profiles (APP2) are harmless.
+    """
     with open(path, "rb") as fh:
-        head = fh.read(256 * 1024)
-    return b"Exif\x00\x00" in head or b"http://ns.adobe.com/xap/1.0/" in head
+        data = fh.read()
+    if data[:2] != b"\xff\xd8":
+        return "not a JPEG"
+    i = 2
+    while i + 4 <= len(data):
+        if data[i] != 0xFF:
+            return "malformed JPEG header"
+        marker = data[i + 1]
+        if marker == 0xFF:  # fill byte
+            i += 1
+            continue
+        if marker == 0xDA:  # start of image data: no more metadata segments
+            return None
+        length = int.from_bytes(data[i + 2:i + 4], "big")
+        if marker in (0xE1, 0xED):
+            return "has EXIF/XMP/IPTC metadata"
+        i += 2 + length
+    return "truncated JPEG"
 
 
 def seed_post(sb, post, media_dir, dry_run):
@@ -193,11 +214,12 @@ def main():
     if absent:
         sys.exit("Missing media files:\n  " + "\n  ".join(absent))
 
-    # The buckets are public, so photos must be stripped before they get here.
-    tagged = [f for p in posts for f in media_files(p, args.media_dir)
-              if f.lower().endswith(".jpg") and has_photo_metadata(f)]
-    if tagged:
-        sys.exit("Photos still carry EXIF/XMP metadata, strip it first:\n  " + "\n  ".join(tagged))
+    # The buckets are public, so every image must be a stripped JPEG, whatever its extension.
+    problems = [f"{f}: {why}" for p in posts for f in media_files(p, args.media_dir)
+                if not f.lower().endswith(".mp4")
+                for why in [photo_metadata_problem(f)] if why]
+    if problems:
+        sys.exit("Images not safe to publish (strip metadata first):\n  " + "\n  ".join(problems))
 
     sb = Supabase(props["SUPABASE_URL"], props["SUPABASE_ANON_KEY"])
     sb.login(props["SEED_EMAIL"], props["SEED_PASSWORD"])

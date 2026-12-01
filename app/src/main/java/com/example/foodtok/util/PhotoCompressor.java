@@ -82,8 +82,9 @@ public final class PhotoCompressor {
   }
 
   /**
-   * Turns the photo the way its EXIF orientation says: rotate, then mirror for the four
-   * "flipped" orientations (front cameras and some editors write those). Same order as Glide.
+   * Turns the photo the way its EXIF orientation says. For the four mirrored orientations
+   * (front cameras and some editors write those) AndroidX reports the angle assuming the mirror
+   * comes first, so mirror, then rotate. The other order leaves orientations 5 and 7 upside down.
    */
   private static void applyExifOrientation(Matrix matrix, ContentResolver resolver, Uri uri) {
     try (InputStream in = resolver.openInputStream(uri)) {
@@ -91,10 +92,10 @@ public final class PhotoCompressor {
         return;
       }
       ExifInterface exif = new ExifInterface(in);
-      matrix.postRotate(exif.getRotationDegrees());
       if (exif.isFlipped()) {
         matrix.postScale(-1, 1);
       }
+      matrix.postRotate(exif.getRotationDegrees());
     } catch (IOException e) {
       android.util.Log.w("PhotoCompressor", "No EXIF orientation for " + uri, e);
     }

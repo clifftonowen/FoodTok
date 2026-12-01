@@ -1,9 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<!-- Scrolls only when the screen is too short (landscape, split screen); otherwise
+     fillViewport stretches the column and the camera card takes the spare height. -->
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@color/foodtok_cream"
+    android:fillViewport="true">
+
+<LinearLayout
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
     android:orientation="vertical"
     android:paddingHorizontal="20dp"
     android:paddingTop="24dp"
@@ -33,6 +40,7 @@
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1"
+        android:minHeight="240dp"
         android:background="@drawable/bg_camera_stage"
         android:clickable="true"
         android:focusable="true"
@@ -176,3 +184,4 @@
             android:textSize="28sp" />
     </LinearLayout>
 </LinearLayout>
+</ScrollView>

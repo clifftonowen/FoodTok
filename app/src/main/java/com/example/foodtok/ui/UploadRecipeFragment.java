@@ -23,6 +23,7 @@ import android.os.Looper;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.fragment.app.Fragment;
+import androidx.lifecycle.ViewModelProvider;
 
 import com.bumptech.glide.Glide;
 import com.example.foodtok.R;
@@ -77,6 +78,7 @@ public class UploadRecipeFragment extends Fragment {
   private EditText caloriesInput;
   private EditText instructionsInput;
   private Button postButton;
+  private UploadStatusViewModel uploadStatus;
 
   /**
      * Factory method — preferred way to construct this fragment so the video
@@ -132,6 +134,9 @@ public class UploadRecipeFragment extends Fragment {
     addTagButton.setOnClickListener(v -> addTagRow());
     addIngredientButton.setOnClickListener(v -> addIngredientRow());
     postButton.setOnClickListener(v -> postRecipe());
+
+    uploadStatus = new ViewModelProvider(this).get(UploadStatusViewModel.class);
+    uploadStatus.getStatus().observe(getViewLifecycleOwner(), this::renderUploadStatus);
   }
 
   private void bindViews(View view) {
@@ -401,9 +406,10 @@ public class UploadRecipeFragment extends Fragment {
     double calories = parseDoubleSafe(
         caloriesInput.getText().toString(), 0.0);
 
-    // Disable button to prevent double-tap
-    postButton.setEnabled(false);
-    postButton.setText("Uploading…");
+    // Also guards double taps, and taps on a form recreated while an upload runs.
+    if (!uploadStatus.tryStart()) {
+      return;
+    }
 
     RecipeCallback callback = buildUploadCallback();
     String[] tags = tagValues.toArray(new String[0]);
@@ -418,45 +424,51 @@ public class UploadRecipeFragment extends Fragment {
     }
   }
 
+  /**
+   * The callback reports into the ViewModel rather than this fragment, because the fragment
+   * that started the upload may have been recreated or closed by the time it finishes.
+   */
   private RecipeCallback buildUploadCallback() {
+    UploadStatusViewModel status = uploadStatus;
     return new RecipeCallback() {
-          @Override
-          public void onSuccess(Recipe recipe) {
-            if (getActivity() == null) {
-              return;
-            }
-            getActivity().runOnUiThread(() -> {
-              // The user may have left the form while the upload ran.
-              if (!isAdded()) {
-                return;
-              }
-              Toast.makeText(requireContext(),
-                  "Recipe \"" + recipe.getTitle() + "\" posted!",
-                  Toast.LENGTH_LONG).show();
-              if (getParentFragmentManager()
-                  .getBackStackEntryCount() > 0) {
-                getParentFragmentManager().popBackStack();
-              }
-            });
-          }
+      @Override
+      public void onSuccess(Recipe recipe) {
+        status.succeed(recipe.getTitle());
+      }
 
-          @Override
-          public void onError(String message) {
-            if (getActivity() == null) {
-              return;
-            }
-            getActivity().runOnUiThread(() -> {
-              if (!isAdded()) {
-                return;
-              }
-              Toast.makeText(requireContext(),
-                  "Upload failed: " + message,
-                  Toast.LENGTH_LONG).show();
-              postButton.setEnabled(true);
-              postButton.setText("Post");
-            });
-          }
-        };
+      @Override
+      public void onError(String message) {
+        status.fail(message);
+      }
+    };
+  }
+
+  /** Shows the upload state; runs again for a recreated form, so it restores it too. */
+  private void renderUploadStatus(UploadStatusViewModel.Status status) {
+    switch (status.phase) {
+      case UPLOADING:
+        postButton.setEnabled(false);
+        postButton.setText("Uploading…");
+        break;
+      case DONE:
+        uploadStatus.acknowledge();
+        Toast.makeText(requireContext(), "Recipe \"" + status.message + "\" posted!",
+            Toast.LENGTH_LONG).show();
+        if (getParentFragmentManager().getBackStackEntryCount() > 0) {
+          getParentFragmentManager().popBackStack();
+        }
+        break;
+      case FAILED:
+        uploadStatus.acknowledge();
+        Toast.makeText(requireContext(), "Upload failed: " + status.message,
+            Toast.LENGTH_LONG).show();
+        break;
+      case IDLE:
+      default:
+        postButton.setEnabled(true);
+        postButton.setText("Post");
+        break;
+    }
   }
 
   private double parseDoubleSafe(String s, double fallback) {
