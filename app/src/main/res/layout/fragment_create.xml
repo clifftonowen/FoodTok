@@ -140,7 +140,7 @@
         <ImageView
             android:layout_width="34dp"
             android:layout_height="34dp"
-            android:contentDescription="Photos"
+            android:contentDescription="@string/create_post_photos"
             android:src="@android:drawable/ic_menu_slideshow"
             app:tint="@color/foodtok_green_foreground" />
 
@@ -154,7 +154,7 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Post photos"
+                android:text="@string/create_post_photos"
                 android:textColor="@color/foodtok_text_primary"
                 android:textSize="15sp"
                 android:textStyle="bold" />
@@ -163,7 +163,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="2dp"
-                android:text="Pick up to 10 photos to swipe through"
+                android:text="@string/create_post_photos_subtitle"
                 android:textColor="@color/foodtok_text_secondary"
                 android:textSize="12sp" />
         </LinearLayout>

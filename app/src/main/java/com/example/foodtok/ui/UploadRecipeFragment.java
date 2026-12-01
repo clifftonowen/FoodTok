@@ -187,6 +187,8 @@ public class UploadRecipeFragment extends Fragment {
   private void setupPhotoPreview() {
     videoThumbnail.setContentDescription("Photo preview");
     Glide.with(videoThumbnail).load(imageUris.get(0)).fitCenter().into(videoThumbnail);
+    // The layout's hint talks about "your video"; photo posts have none.
+    instructionsInput.setHint(R.string.upload_instructions_hint_photos);
     if (imageUris.size() > 1) {
       photoCountBadge.setText(getString(R.string.upload_more_photos, imageUris.size() - 1));
       photoCountBadge.setVisibility(View.VISIBLE);

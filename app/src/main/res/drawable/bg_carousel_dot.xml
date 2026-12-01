@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Dot for the carousel position indicator. Tinted at runtime for active / inactive. -->
+<!-- Dot for the carousel position indicator. White in both themes; inactive dots are faded at runtime. -->
 <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="oval">
-    <solid android:color="@color/foodtok_white" />
+    <solid android:color="@color/foodtok_text_on_dark" />
     <size android:width="6dp" android:height="6dp" />
 </shape>
