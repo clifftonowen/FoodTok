@@ -24,7 +24,6 @@ import android.os.Looper;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.fragment.app.Fragment;
-import androidx.lifecycle.ViewModelProvider;
 
 import com.bumptech.glide.Glide;
 import com.example.foodtok.R;
@@ -85,7 +84,7 @@ public class UploadRecipeFragment extends Fragment {
   private EditText caloriesInput;
   private EditText instructionsInput;
   private Button postButton;
-  private UploadStatusViewModel uploadStatus;
+  private UploadTracker uploadStatus;
   /** Tells this form apart from others, so only the form that posted closes when it is done. */
   private String formId;
 
@@ -160,9 +159,9 @@ public class UploadRecipeFragment extends Fragment {
     addIngredientButton.setOnClickListener(v -> addIngredientRow());
     postButton.setOnClickListener(v -> postRecipe());
 
-    // Activity scope: an upload keeps running after the user leaves this form, and a new form
-    // must still see it.
-    uploadStatus = new ViewModelProvider(requireActivity()).get(UploadStatusViewModel.class);
+    // Process-wide: an upload keeps running after the user leaves this form or the app's screen,
+    // and any new form must still see it.
+    uploadStatus = UploadTracker.getInstance();
     uploadStatus.getStatus().observe(getViewLifecycleOwner(), this::renderUploadStatus);
   }
 
@@ -519,13 +518,13 @@ public class UploadRecipeFragment extends Fragment {
   }
 
   /**
-   * The callback reports into the ViewModel rather than this fragment, because the fragment
+   * The callback reports into the UploadTracker rather than this fragment, because the fragment
    * that started the upload may have been recreated or closed by the time it finishes. If no
    * form is left to show the result, the callback shows it itself and clears the state, so the
    * next form the user opens starts fresh.
    */
   private RecipeCallback buildUploadCallback() {
-    UploadStatusViewModel status = uploadStatus;
+    UploadTracker status = uploadStatus;
     Context appContext = requireContext().getApplicationContext();
     return new RecipeCallback() {
       @Override
@@ -564,7 +563,7 @@ public class UploadRecipeFragment extends Fragment {
   }
 
   /** Shows the upload state; runs again for a recreated form, so it restores it too. */
-  private void renderUploadStatus(UploadStatusViewModel.Status status) {
+  private void renderUploadStatus(UploadTracker.Status status) {
     switch (status.phase) {
       case UPLOADING:
         postButton.setEnabled(false);

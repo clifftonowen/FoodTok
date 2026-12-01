@@ -2,16 +2,16 @@ package com.example.foodtok.ui;
 
 import androidx.lifecycle.LiveData;
 import androidx.lifecycle.MutableLiveData;
-import androidx.lifecycle.ViewModel;
 
 /**
- * Holds the state of the recipe upload for {@link UploadRecipeFragment}. It is scoped to the
- * activity, not the form, so it outlives the form both when Android recreates it (rotation, dark
- * mode) and when the user leaves it while an upload runs. Any form opened meanwhile sees the
- * running upload and keeps Post disabled. Without this, a second tap or a second form could
- * start a duplicate post.
+ * Tracks the one recipe upload that may run at a time, for {@link UploadRecipeFragment}.
+ *
+ * <p>It is a process-wide singleton because an upload keeps running after the user leaves the
+ * form, and even after they close the app's screen and reopen it while the process lives. Any
+ * form opened meanwhile sees the running upload and keeps Post disabled. Without this, a second
+ * form could start a duplicate post.
  */
-public class UploadStatusViewModel extends ViewModel {
+public final class UploadTracker {
 
   /** Where an upload is. */
   public enum Phase {
@@ -41,9 +41,23 @@ public class UploadStatusViewModel extends ViewModel {
     }
   }
 
+  private static final UploadTracker INSTANCE = new UploadTracker();
+
   private final MutableLiveData<Status> status =
       new MutableLiveData<>(new Status(Phase.IDLE, null, null));
   private volatile String ownerId;
+
+  private UploadTracker() {
+  }
+
+  /**
+   * Returns the tracker shared by every upload form in this process.
+   *
+   * @return the single tracker
+   */
+  public static UploadTracker getInstance() {
+    return INSTANCE;
+  }
 
   /**
    * Returns the upload state to observe.
@@ -55,7 +69,7 @@ public class UploadStatusViewModel extends ViewModel {
   }
 
   /**
-   * Marks an upload as started, unless one is already running.
+   * Marks an upload as started, unless one is already running. Main thread only.
    *
    * @param formId id of the form starting the upload, so only that form closes when it is done
    * @return true if the caller may start the upload
@@ -97,7 +111,7 @@ public class UploadStatusViewModel extends ViewModel {
     status.postValue(new Status(Phase.FAILED, message, ownerId));
   }
 
-  /** Clears a finished state once it has been shown, so it is not shown twice. */
+  /** Clears a finished state once it has been shown, so it is not shown twice. Main thread only. */
   public void acknowledge() {
     ownerId = null;
     status.setValue(new Status(Phase.IDLE, null, null));

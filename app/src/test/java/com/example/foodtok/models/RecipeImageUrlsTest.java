@@ -116,4 +116,26 @@ public class RecipeImageUrlsTest {
     assertTrue(recipe.isPhotoPost());
     assertEquals(Arrays.asList("1.jpg", "2.jpg"), recipe.getImageUrls());
   }
+
+  @Test
+  public void dtoCover_prefersThumbnail() {
+    RecipeDto dto = new RecipeDto();
+    dto.thumbnailUrl = "thumb.jpg";
+    dto.imageUrls = new String[] {"a.jpg"};
+    assertEquals("thumb.jpg", dto.coverImageUrl());
+  }
+
+  @Test
+  public void dtoCover_fallsBackToFirstPhoto() {
+    RecipeDto dto = new RecipeDto();
+    dto.imageUrls = new String[] {" ", "a.jpg", "b.jpg"};
+    assertEquals("a.jpg", dto.coverImageUrl());
+  }
+
+  @Test
+  public void dtoCover_isNullForVideoWithoutThumbnail() {
+    RecipeDto dto = new RecipeDto();
+    dto.videoUrl = "v.mp4";
+    assertNull(dto.coverImageUrl());
+  }
 }

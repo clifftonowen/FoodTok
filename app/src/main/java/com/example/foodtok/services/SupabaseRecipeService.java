@@ -14,6 +14,7 @@ import com.example.foodtok.models.IngredientInput;
 import com.example.foodtok.models.Recipe;
 import com.example.foodtok.models.dto.CreateIngredientRequest;
 import com.example.foodtok.models.dto.CreateRecipeIngredientRequest;
+import com.example.foodtok.models.dto.DeleteObjectsRequest;
 import com.example.foodtok.models.dto.IngredientDto;
 import com.example.foodtok.models.dto.RecipeDto;
 import com.example.foodtok.models.dto.UploadRecipeRequest;
@@ -155,13 +156,13 @@ public class SupabaseRecipeService implements IRecipeService {
             if (thumbnailBytes == null) {
               createRecipeRow(userId, title, description, videoUrl, null, null,
                   tags, prepTimeMinutes, cookTimeMinutes,
-                  estimatedCalories, withIngredients(ingredientsRef, callback));
+                  estimatedCalories, withIngredients(ingredientsRef, callback), null);
               return;
             }
             uploadThumbnail(thumbnailBytes, thumbnailStoragePath, thumbUrl ->
                 createRecipeRow(userId, title, description, videoUrl, thumbUrl, null,
                     tags, prepTimeMinutes, cookTimeMinutes,
-                    estimatedCalories, withIngredients(ingredientsRef, callback)));
+                    estimatedCalories, withIngredients(ingredientsRef, callback), null));
           }
 
           @Override
@@ -201,8 +202,12 @@ public class SupabaseRecipeService implements IRecipeService {
 
     PHOTO_UPLOAD_EXECUTOR.execute(() -> {
       List<String> imageUrls = new ArrayList<>();
+      // Every key we tried to write, including one whose upload timed out, which Storage may
+      // still have saved. Deleting a key that does not exist is harmless.
+      List<String> attempted = new ArrayList<>();
       for (int i = 0; i < uris.size(); i++) {
         String storagePath = userId + "/" + postId + "/" + i + ".jpg";
+        attempted.add(storagePath);
         try {
           byte[] jpeg = PhotoCompressor.compress(appContext, uris.get(i));
           RequestBody body = RequestBody.create(MediaType.parse("image/jpeg"), jpeg);
@@ -210,6 +215,7 @@ public class SupabaseRecipeService implements IRecipeService {
               .uploadFile(IMAGES_BUCKET, storagePath, "image/jpeg", body)
               .execute();
           if (!response.isSuccessful()) {
+            deleteUploadedPhotos(attempted);
             postError(callback, "Photo " + (i + 1) + " upload failed: " + response.code());
             return;
           }
@@ -218,14 +224,41 @@ public class SupabaseRecipeService implements IRecipeService {
         } catch (IOException | RuntimeException | OutOfMemoryError e) {
           // Anything else would end this worker silently and leave the form stuck on "Posting".
           Log.e(TAG, "Photo upload failed", e);
+          deleteUploadedPhotos(attempted);
           postError(callback, "Photo " + (i + 1) + " could not be uploaded: " + e.getMessage());
           return;
         }
       }
       createRecipeRow(userId, title, description, null, imageUrls.get(0),
           imageUrls.toArray(new String[0]), tags, prepTimeMinutes, cookTimeMinutes,
-          estimatedCalories, withIngredients(ingredients, callback));
+          estimatedCalories, withIngredients(ingredients, callback),
+          () -> deleteUploadedPhotos(attempted));
     });
+  }
+
+  /**
+   * Removes photos uploaded for a post that was never created, so they do not stay public with
+   * nothing pointing at them. Best effort: a failure is only logged, as the user already sees
+   * the upload error.
+   */
+  private void deleteUploadedPhotos(List<String> paths) {
+    storageApi.deleteFiles(IMAGES_BUCKET, new DeleteObjectsRequest(new ArrayList<>(paths)))
+        .enqueue(new Callback<ResponseBody>() {
+          @Override
+          public void onResponse(Call<ResponseBody> call, Response<ResponseBody> response) {
+            if (!response.isSuccessful()) {
+              Log.w(TAG, "Photo cleanup failed (HTTP " + response.code() + ") for " + paths);
+            }
+            if (response.body() != null) {
+              response.body().close();
+            }
+          }
+
+          @Override
+          public void onFailure(Call<ResponseBody> call, Throwable t) {
+            Log.w(TAG, "Photo cleanup failed for " + paths, t);
+          }
+        });
   }
 
   /** Reports a failure on the main thread, as the Retrofit callbacks of the other paths do. */
@@ -319,12 +352,15 @@ public class SupabaseRecipeService implements IRecipeService {
   }
 
   /**
-   * Creates the recipe row in PostgREST after the video has been uploaded.
+   * Creates the recipe row in PostgREST once its media is uploaded.
+   *
+   * @param onRejected run when the server refuses the row, so the caller can remove media that
+   *     no post will use; null if there is nothing to clean up
    */
   private void createRecipeRow(String authorId, String title,
       String description, String videoUrl, String thumbnailUrl, String[] imageUrls,
       String[] tags, int prepTimeMinutes, int cookTimeMinutes,
-      double estimatedCalories, RecipeCallback callback) {
+      double estimatedCalories, RecipeCallback callback, Runnable onRejected) {
     UploadRecipeRequest request = new UploadRecipeRequest();
     request.authorId = authorId;
     request.title = title;
@@ -347,6 +383,11 @@ public class SupabaseRecipeService implements IRecipeService {
               callback.onSuccess(
                   response.body().get(0).toDomain());
             } else {
+              // The server answered, so the row definitely does not exist and its files can go.
+              // A network failure below is different: the row may have been saved (issue #4).
+              if (onRejected != null) {
+                onRejected.run();
+              }
               callback.onError("Failed to create recipe: "
                   + response.code());
             }

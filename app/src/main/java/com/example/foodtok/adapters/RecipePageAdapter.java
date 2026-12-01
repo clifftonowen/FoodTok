@@ -85,6 +85,11 @@ public class RecipePageAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
   private static final int PAGE_COUNT = 3;
 
   private final Recipe recipe;
+  /**
+   * Photo the carousel shows. Kept here, not in the view, because a rebind (for example after
+   * Generate AI Insights) may hand the page a fresh view, which would start at the first photo.
+   */
+  private int carouselPosition;
   private final OnRecipeInteractionListener listener;
   private final FeedVideoPlayerPool playerPool;
   private final int feedPosition;
@@ -1080,11 +1085,14 @@ public class RecipePageAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
     if (!showIndicators) {
       return;
     }
+    carouselPosition = Math.max(0, Math.min(carouselPosition, count - 1));
+    holder.imageCarousel.setCurrentItem(carouselPosition, false);
     buildCarouselDots(holder.carouselDots, count);
-    updateCarouselIndicators(holder, 0, count);
+    updateCarouselIndicators(holder, carouselPosition, count);
     holder.carouselPageCallback = new ViewPager2.OnPageChangeCallback() {
       @Override
       public void onPageSelected(int position) {
+        carouselPosition = position;
         updateCarouselIndicators(holder, position, count);
       }
     };

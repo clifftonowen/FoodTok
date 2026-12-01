@@ -76,13 +76,23 @@ class Supabase:
             "select": "id", "author_id": "eq." + self.user_id, "title": "eq." + title})
         return bool(self._request("GET", "/rest/v1/recipes?" + query))
 
-    def upload(self, bucket, storage_path, file_path, content_type):
-        with open(file_path, "rb") as fh:
-            payload = fh.read()
+    def upload(self, bucket, storage_path, payload, content_type):
         self._request("POST", f"/storage/v1/object/{bucket}/{storage_path}", raw=payload,
                       headers={"Content-Type": content_type})
         # Same public URL shape the app builds from Constants.STORAGE_BASE_URL.
         return f"{self.url}/storage/v1/object/public/{bucket}/{storage_path}"
+
+    def remove(self, objects):
+        """Best-effort delete of (bucket, path) pairs uploaded for a post that was not created."""
+        by_bucket = {}
+        for bucket, path in objects:
+            by_bucket.setdefault(bucket, []).append(path)
+        for bucket, paths in by_bucket.items():
+            try:
+                self._request("DELETE", f"/storage/v1/object/{bucket}", {"prefixes": paths})
+                print(f"  removed {len(paths)} uploaded file(s) from {bucket}")
+            except Exception as err:  # report and carry on; the original error matters more
+                print(f"  WARNING: could not remove {paths} from {bucket}: {err}")
 
     def ingredient_id(self, name):
         name = name.lower()
@@ -132,14 +142,18 @@ def media_files(post, media_dir):
 
 
 def photo_metadata_problem(path):
-    """Why an image may not go to a public bucket, or None if it is a clean JPEG.
-
-    Walks every marker in the file, including those between the scans of a progressive JPEG,
-    so metadata anywhere is found. APP1 holds EXIF and XMP (both can carry GPS) and APP13 holds
-    IPTC; JFIF (APP0) and ICC colour profiles (APP2) are harmless.
-    """
+    """Why the image file at path may not go to a public bucket, or None if it is clean."""
     with open(path, "rb") as fh:
-        data = fh.read()
+        return jpeg_problem(fh.read())
+
+
+def jpeg_problem(data):
+    """Why these JPEG bytes may not go to a public bucket, or None if they are clean.
+
+    Walks every marker, including those between the scans of a progressive JPEG, so metadata
+    anywhere is found. APP1 holds EXIF and XMP (both can carry GPS) and APP13 holds IPTC; JFIF
+    (APP0) and ICC colour profiles (APP2) are harmless.
+    """
     if data[:2] != b"\xff\xd8":
         return "not a JPEG"
     i, n = 2, len(data)
@@ -163,6 +177,22 @@ def photo_metadata_problem(path):
     return "no end-of-image marker"
 
 
+def read_checked_jpeg(path):
+    """The file's bytes, checked again just before upload.
+
+    The preflight checks run earlier; if a sync or export replaced the file since, these are the
+    bytes that would be published, so they are the ones that must be clean.
+    """
+    with open(path, "rb") as fh:
+        data = fh.read()
+    why = jpeg_problem(data)
+    if why:
+        raise SystemExit(f"{path}: {why} (file changed after the preflight check?)")
+    if len(data) > IMAGES_BUCKET_MAX_BYTES:
+        raise SystemExit(f"{path}: over the image size limit")
+    return data
+
+
 def seed_post(sb, post, media_dir, dry_run):
     title = post["title"]
     if sb.title_exists(title):
@@ -183,21 +213,43 @@ def seed_post(sb, post, media_dir, dry_run):
         "cook_time_minutes": post.get("cook_time_minutes", 0),
         "estimated_calories": post.get("estimated_calories", 0),
     }
-    if post.get("photos"):
-        urls = []
-        for i, name in enumerate(post["photos"]):
-            urls.append(sb.upload("images", f"{sb.user_id}/{post_id}/{i}.jpg",
-                                  os.path.join(media_dir, "photos", name), "image/jpeg"))
-        row["image_urls"] = urls
-        row["thumbnail_url"] = urls[0]
-    else:
-        base = post["video"]
-        row["video_url"] = sb.upload("videos", f"{sb.user_id}/{post_id}.mp4",
-                                     os.path.join(media_dir, "videos", base + ".mp4"), "video/mp4")
-        row["thumbnail_url"] = sb.upload("thumbnails", f"{sb.user_id}/{post_id}.jpg",
-                                         os.path.join(media_dir, "thumbs", base + ".jpg"),
-                                         "image/jpeg")
-    recipe_id = sb.create_recipe(row)
+    # Every file sent for this post, so a failure before the recipe exists can remove them instead
+    # of leaving them public with nothing pointing at them. A key is recorded before its upload,
+    # because a timed-out upload may still have been stored.
+    uploaded = []
+
+    def put(bucket, path, payload, content_type):
+        uploaded.append((bucket, path))
+        return sb.upload(bucket, path, payload, content_type)
+
+    try:
+        if post.get("photos"):
+            urls = []
+            for i, name in enumerate(post["photos"]):
+                urls.append(put("images", f"{sb.user_id}/{post_id}/{i}.jpg",
+                                read_checked_jpeg(os.path.join(media_dir, "photos", name)),
+                                "image/jpeg"))
+            row["image_urls"] = urls
+            row["thumbnail_url"] = urls[0]
+        else:
+            base = post["video"]
+            with open(os.path.join(media_dir, "videos", base + ".mp4"), "rb") as fh:
+                video = fh.read()
+            row["video_url"] = put("videos", f"{sb.user_id}/{post_id}.mp4", video, "video/mp4")
+            row["thumbnail_url"] = put("thumbnails", f"{sb.user_id}/{post_id}.jpg",
+                                       read_checked_jpeg(
+                                           os.path.join(media_dir, "thumbs", base + ".jpg")),
+                                       "image/jpeg")
+    except BaseException:
+        sb.remove(uploaded)
+        raise
+    try:
+        recipe_id = sb.create_recipe(row)
+    except RuntimeError:
+        # The server refused the row (HTTP error), so nothing uses the files. Network errors are
+        # not caught: the row may have been saved, and its files must stay.
+        sb.remove(uploaded)
+        raise
     sb.link_ingredients(recipe_id, post.get("ingredients", []))
     print(f"  -> recipe {recipe_id}")
 
