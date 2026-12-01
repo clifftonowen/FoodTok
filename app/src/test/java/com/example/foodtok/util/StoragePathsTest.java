@@ -41,6 +41,30 @@ public class StoragePathsTest {
   }
 
   @Test
+  public void percentEncodedKey_isDecoded() {
+    assertEquals("user/post/my photo é.jpg", StoragePaths.objectPathFromPublicUrl(
+        BASE + "object/public/images/user/post/my%20photo%20%C3%A9.jpg", BASE, "images"));
+  }
+
+  @Test
+  public void encodedParentDirectory_returnsNull() {
+    assertNull(StoragePaths.objectPathFromPublicUrl(
+        BASE + "object/public/images/%2E%2E/videos/a.mp4", BASE, "images"));
+  }
+
+  @Test
+  public void malformedEscape_returnsNull() {
+    assertNull(StoragePaths.objectPathFromPublicUrl(
+        BASE + "object/public/images/user/post/bad%zz.jpg", BASE, "images"));
+  }
+
+  @Test
+  public void queryString_isNotPartOfKey() {
+    assertEquals("user/post/0.jpg", StoragePaths.objectPathFromPublicUrl(
+        BASE + "object/public/images/user/post/0.jpg?width=200", BASE, "images"));
+  }
+
+  @Test
   public void nullUrl_returnsNull() {
     assertNull(StoragePaths.objectPathFromPublicUrl(null, BASE, "images"));
   }

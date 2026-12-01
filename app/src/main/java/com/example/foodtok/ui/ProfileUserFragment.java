@@ -60,6 +60,11 @@ import java.util.Map;
 
 import okhttp3.ResponseBody;
 
+import com.google.gson.JsonElement;
+import com.google.gson.JsonParser;
+
+import java.io.IOException;
+
 import retrofit2.Call;
 import retrofit2.Callback;
 import retrofit2.Response;
@@ -498,11 +503,15 @@ public class ProfileUserFragment extends Fragment {
                     @Override
                     public void onResponse(Call<ResponseBody> call,
                             Response<ResponseBody> response) {
-                        if (!response.isSuccessful()) {
-                            Log.w(TAG, "Photo cleanup failed: HTTP " + response.code()
-                                    + " for " + paths);
+                        // Storage answers 200 even when it removed nothing (a key it
+                        // cannot see), so count what it says it deleted.
+                        int removed = response.isSuccessful()
+                                ? countDeleted(response.body()) : 0;
+                        if (removed < paths.size()) {
+                            Log.w(TAG, "Photo cleanup removed " + removed + " of " + paths.size()
+                                    + " (HTTP " + response.code() + ") for " + paths);
                         }
-                        showDeleteResult(response.isSuccessful());
+                        showDeleteResult(removed >= paths.size());
                     }
 
                     @Override
@@ -511,6 +520,22 @@ public class ProfileUserFragment extends Fragment {
                         showDeleteResult(false);
                     }
                 });
+    }
+
+    /** Number of objects in Storage's delete reply, a JSON array of the removed objects. */
+    private static int countDeleted(ResponseBody body) {
+        if (body == null) {
+            return 0;
+        }
+        try {
+            JsonElement json = JsonParser.parseString(body.string());
+            return json.isJsonArray() ? json.getAsJsonArray().size() : 0;
+        } catch (IOException | RuntimeException e) {
+            Log.w(TAG, "Could not read Storage delete reply", e);
+            return 0;
+        } finally {
+            body.close();
+        }
     }
 
     private void showDeleteResult(boolean photosRemoved) {

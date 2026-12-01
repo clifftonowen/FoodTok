@@ -54,6 +54,10 @@ public class UploadRecipeFragment extends Fragment {
   /** Argument key for the photo Uris of a photo post, as strings in display order. */
   public static final String ARG_IMAGE_URIS = "image_uris";
 
+  private static final String STATE_TAGS = "draft_tags";
+  private static final String STATE_INGREDIENT_NAMES = "draft_ingredient_names";
+  private static final String STATE_INGREDIENT_QUANTITIES = "draft_ingredient_quantities";
+
   // NumberPicker bounds for prep/cook times
   private static final int TIME_MIN = 0;
   private static final int TIME_MAX = 240; // 4 hours is a reasonable upper bound
@@ -80,6 +84,11 @@ public class UploadRecipeFragment extends Fragment {
   private Button postButton;
   private UploadStatusViewModel uploadStatus;
 
+  // Tag and ingredient rows kept across view recreation; see snapshotDraft().
+  private ArrayList<String> draftTags;
+  private ArrayList<String> draftIngredientNames;
+  private ArrayList<String> draftIngredientQuantities;
+
   /**
      * Factory method — preferred way to construct this fragment so the video
      * Uri survives configuration changes via the arguments Bundle.
@@ -95,6 +104,12 @@ public class UploadRecipeFragment extends Fragment {
   @Override
   public void onCreate(@Nullable Bundle savedInstanceState) {
     super.onCreate(savedInstanceState);
+    if (savedInstanceState != null) {
+      draftTags = savedInstanceState.getStringArrayList(STATE_TAGS);
+      draftIngredientNames = savedInstanceState.getStringArrayList(STATE_INGREDIENT_NAMES);
+      draftIngredientQuantities =
+          savedInstanceState.getStringArrayList(STATE_INGREDIENT_QUANTITIES);
+    }
     if (getArguments() != null) {
       // Retrieve as String, then parse to Uri
       String uriString = getArguments().getString(ARG_VIDEO_URI);
@@ -123,6 +138,7 @@ public class UploadRecipeFragment extends Fragment {
     super.onViewCreated(view, savedInstanceState);
 
     bindViews(view);
+    restoreDraft();
     setupInputFilters();
     setupNumberPickers();
     if (imageUris.isEmpty()) {
@@ -258,9 +274,12 @@ public class UploadRecipeFragment extends Fragment {
       return;
     }
 
-    LinearLayout row = buildRow("#" + name, name);
-    tagList.addView(row);
+    addTagView(name);
     tagNameInput.setText("");
+  }
+
+  private void addTagView(String name) {
+    tagList.addView(buildRow("#" + name, name));
   }
 
   /**
@@ -285,12 +304,75 @@ public class UploadRecipeFragment extends Fragment {
       quantity = "1";
     }
 
-    String display = "• " + name + "  (" + quantity + ")";
-    LinearLayout row = buildRow(display, name);
-    row.setTag(new String[]{name, quantity});
-    ingredientList.addView(row);
+    addIngredientView(name, quantity);
     ingredientNameInput.setText("");
     ingredientQuantityInput.setText("");
+  }
+
+  private void addIngredientView(String name, String quantity) {
+    LinearLayout row = buildRow("• " + name + "  (" + quantity + ")", name);
+    row.setTag(new String[]{name, quantity});
+    ingredientList.addView(row);
+  }
+
+  /**
+   * Copies the added tag and ingredient rows into fields. Those rows are built in code, so
+   * Android does not restore them when it recreates the view (rotation, theme change); without
+   * this the user would post an empty list without noticing.
+   */
+  private void snapshotDraft() {
+    if (tagList == null || ingredientList == null) {
+      return;
+    }
+    draftTags = new ArrayList<>();
+    for (int i = 0; i < tagList.getChildCount(); i++) {
+      Object tag = tagList.getChildAt(i).getTag();
+      if (tag instanceof String) {
+        draftTags.add((String) tag);
+      }
+    }
+    draftIngredientNames = new ArrayList<>();
+    draftIngredientQuantities = new ArrayList<>();
+    for (int i = 0; i < ingredientList.getChildCount(); i++) {
+      Object tag = ingredientList.getChildAt(i).getTag();
+      if (tag instanceof String[] && ((String[]) tag).length >= 2) {
+        draftIngredientNames.add(((String[]) tag)[0]);
+        draftIngredientQuantities.add(((String[]) tag)[1]);
+      }
+    }
+  }
+
+  /** Rebuilds the rows saved by {@link #snapshotDraft()} into a fresh view. */
+  private void restoreDraft() {
+    if (draftTags != null) {
+      for (String tag : draftTags) {
+        addTagView(tag);
+      }
+    }
+    if (draftIngredientNames != null && draftIngredientQuantities != null) {
+      int n = Math.min(draftIngredientNames.size(), draftIngredientQuantities.size());
+      for (int i = 0; i < n; i++) {
+        addIngredientView(draftIngredientNames.get(i), draftIngredientQuantities.get(i));
+      }
+    }
+  }
+
+  @Override
+  public void onSaveInstanceState(@NonNull Bundle outState) {
+    super.onSaveInstanceState(outState);
+    snapshotDraft();
+    if (draftTags != null) {
+      outState.putStringArrayList(STATE_TAGS, draftTags);
+      outState.putStringArrayList(STATE_INGREDIENT_NAMES, draftIngredientNames);
+      outState.putStringArrayList(STATE_INGREDIENT_QUANTITIES, draftIngredientQuantities);
+    }
+  }
+
+  @Override
+  public void onDestroyView() {
+    // A fragment on the back stack loses its view but keeps its fields; save the rows first.
+    snapshotDraft();
+    super.onDestroyView();
   }
 
   /** Case-insensitive duplicate check against the String[]-tagged ingredient rows. */

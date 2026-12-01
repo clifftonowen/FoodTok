@@ -114,41 +114,51 @@ class Supabase:
             self._request("POST", "/rest/v1/recipe_ingredients", rows)
 
 
+MAX_PHOTOS = 10  # same limit as Recipe.MAX_PHOTOS and the recipes_image_urls_max_10 CHECK
+
+
 def media_files(post, media_dir):
-    """Every local file a post needs, in upload order."""
+    """Every local file a post needs, in upload order, as (path, kind).
+
+    kind is "jpeg" for anything uploaded to a public image bucket (photos, video thumbnails)
+    and "video" for the clip, so checks follow the file's role, not its name.
+    """
     if post.get("photos"):
-        return [os.path.join(media_dir, "photos", name) for name in post["photos"]]
+        return [(os.path.join(media_dir, "photos", name), "jpeg") for name in post["photos"]]
     base = post["video"]
-    return [os.path.join(media_dir, "videos", base + ".mp4"),
-            os.path.join(media_dir, "thumbs", base + ".jpg")]
+    return [(os.path.join(media_dir, "videos", base + ".mp4"), "video"),
+            (os.path.join(media_dir, "thumbs", base + ".jpg"), "jpeg")]
 
 
 def photo_metadata_problem(path):
     """Why an image may not go to a public bucket, or None if it is a clean JPEG.
 
-    Walks the JPEG segment headers up to the image data, so metadata anywhere in the header is
-    found. APP1 holds EXIF and XMP (both can carry GPS) and APP13 holds IPTC; JFIF (APP0) and
-    ICC colour profiles (APP2) are harmless.
+    Walks every marker in the file, including those between the scans of a progressive JPEG,
+    so metadata anywhere is found. APP1 holds EXIF and XMP (both can carry GPS) and APP13 holds
+    IPTC; JFIF (APP0) and ICC colour profiles (APP2) are harmless.
     """
     with open(path, "rb") as fh:
         data = fh.read()
     if data[:2] != b"\xff\xd8":
         return "not a JPEG"
-    i = 2
-    while i + 4 <= len(data):
+    i, n = 2, len(data)
+    while i + 1 < n:
         if data[i] != 0xFF:
-            return "malformed JPEG header"
-        marker = data[i + 1]
-        if marker == 0xFF:  # fill byte
-            i += 1
+            i += 1  # inside entropy-coded scan data
             continue
-        if marker == 0xDA:  # start of image data: no more metadata segments
+        marker = data[i + 1]
+        # 0xFF00 is an escaped data byte, 0xFFFF is fill, RST0-7 carry no length.
+        if marker == 0x00 or marker == 0xFF or 0xD0 <= marker <= 0xD7:
+            i += 2 if marker != 0xFF else 1
+            continue
+        if marker == 0xD9:  # end of image
             return None
-        length = int.from_bytes(data[i + 2:i + 4], "big")
+        if i + 4 > n:
+            return "truncated JPEG"
         if marker in (0xE1, 0xED):
             return "has EXIF/XMP/IPTC metadata"
-        i += 2 + length
-    return "truncated JPEG"
+        i += 2 + int.from_bytes(data[i + 2:i + 4], "big")  # skip the segment, then keep going
+    return "no end-of-image marker"
 
 
 def seed_post(sb, post, media_dir, dry_run):
@@ -210,13 +220,19 @@ def main():
         posts = [p for p in json.load(fh)["posts"] if not p.get("skip")]
 
     # Fail before anything is uploaded, so a typo cannot leave a half-seeded post behind.
-    absent = [f for p in posts for f in media_files(p, args.media_dir) if not os.path.isfile(f)]
+    absent = [f for p in posts for f, _ in media_files(p, args.media_dir)
+              if not os.path.isfile(f)]
     if absent:
         sys.exit("Missing media files:\n  " + "\n  ".join(absent))
 
-    # The buckets are public, so every image must be a stripped JPEG, whatever its extension.
-    problems = [f"{f}: {why}" for p in posts for f in media_files(p, args.media_dir)
-                if not f.lower().endswith(".mp4")
+    # A carousel over the limit would upload every photo and then fail on the recipe row.
+    too_many = [p["title"] for p in posts if len(p.get("photos") or []) > MAX_PHOTOS]
+    if too_many:
+        sys.exit(f"More than {MAX_PHOTOS} photos in: " + ", ".join(too_many))
+
+    # The buckets are public, so every image must be a stripped JPEG, whatever its file name.
+    problems = [f"{f}: {why}" for p in posts for f, kind in media_files(p, args.media_dir)
+                if kind == "jpeg"
                 for why in [photo_metadata_problem(f)] if why]
     if problems:
         sys.exit("Images not safe to publish (strip metadata first):\n  " + "\n  ".join(problems))
