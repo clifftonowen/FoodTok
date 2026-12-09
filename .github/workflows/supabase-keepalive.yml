@@ -1,0 +1,51 @@
+name: Supabase keep-alive
+
+# Supabase pauses free-tier projects after 7 days without database activity.
+# This runs a tiny read against the recipes table twice a week so that never
+# happens. It reads one id and changes nothing.
+on:
+  schedule:
+    # 03:00 UTC on Mondays and Thursdays. Gaps are 3 and 4 days, so even a late
+    # run stays well inside the 7-day window.
+    - cron: '0 3 * * 1,4'
+  workflow_dispatch:
+
+permissions:
+  # Needed only by the last step, which re-enables this workflow.
+  actions: write
+
+jobs:
+  ping:
+    name: Query the database
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Read one recipe id
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_ANON_KEY" ]; then
+            echo "::error::SUPABASE_URL and SUPABASE_ANON_KEY repo secrets are required."
+            exit 1
+          fi
+          # --fail-with-body makes a paused or broken project fail the run, so
+          # GitHub emails the repo owner instead of the job passing silently.
+          curl --silent --show-error --fail-with-body \
+            --retry 3 --retry-delay 10 --retry-all-errors \
+            "${SUPABASE_URL}/rest/v1/recipes?select=id&limit=1" \
+            -H "apikey: ${SUPABASE_ANON_KEY}" \
+            -H "Authorization: Bearer ${SUPABASE_ANON_KEY}"
+          echo
+          echo "Supabase answered. Project stays active."
+
+      # GitHub turns off scheduled workflows in public repos after 60 days with
+      # no commits. Calling the enable endpoint resets that timer without
+      # needing a dummy commit.
+      - name: Keep this schedule from being auto-disabled
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --method PUT \
+            "repos/${{ github.repository }}/actions/workflows/supabase-keepalive.yml/enable"
