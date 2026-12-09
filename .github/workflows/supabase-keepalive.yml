@@ -1,0 +1,61 @@
+name: Supabase keep-alive
+
+# Supabase pauses free-tier projects after 7 days without database activity.
+# This runs a tiny read against the recipes table once a day so that never
+# happens. It reads one id and changes nothing.
+on:
+  schedule:
+    # Daily at 03:17 UTC. Daily means several failed or late runs in a row are
+    # still inside the 7-day window. Off the top of the hour because GitHub
+    # delays or drops more runs at :00.
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  # Needed only by the last step, which reads and re-enables this workflow.
+  actions: write
+
+jobs:
+  ping:
+    name: Query the database
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Read one recipe id
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_ANON_KEY" ]; then
+            echo "::error::SUPABASE_URL and SUPABASE_ANON_KEY repo secrets are required."
+            exit 1
+          fi
+          # --fail-with-body makes a paused or broken project fail the run.
+          # GitHub emails a failed scheduled run to whoever last edited the
+          # cron line above. --max-time caps each attempt so all four fit
+          # inside the job timeout.
+          curl --silent --show-error --fail-with-body \
+            --max-time 30 --retry 3 --retry-delay 10 --retry-all-errors \
+            "${SUPABASE_URL}/rest/v1/recipes?select=id&limit=1" \
+            -H "apikey: ${SUPABASE_ANON_KEY}" \
+            -H "Authorization: Bearer ${SUPABASE_ANON_KEY}"
+          echo
+          echo "Supabase answered. Project stays active."
+
+      # GitHub turns off scheduled workflows in public repos after 60 days with
+      # no commits. Calling the enable endpoint resets that timer without
+      # needing a dummy commit. It only does so while the workflow is still
+      # active, so a maintainer who disables it mid-run is not overridden.
+      - name: Keep this schedule from being auto-disabled
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKFLOW: repos/${{ github.repository }}/actions/workflows/supabase-keepalive.yml
+        run: |
+          state=$(gh api "$WORKFLOW" --jq .state)
+          if [ "$state" != "active" ]; then
+            echo "Workflow state is '$state'. Leaving it as is."
+            exit 0
+          fi
+          gh api --method PUT "$WORKFLOW/enable"
+          echo "Inactivity timer reset."
